@@ -1,0 +1,29 @@
+name: Windows preview
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure x64
+        run: cmake -S . -B build -A x64
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test model and CNG storage
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Record EXE size
+        shell: pwsh
+        run: |
+          $f = Get-Item build/Release/dotPad.exe
+          "Executable: $($f.Length) bytes"
+          Get-FileHash $f.FullName -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dotPad-preview-x64
+          path: build/Release/dotPad.exe
+          if-no-files-found: error

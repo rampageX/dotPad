@@ -1,0 +1,9 @@
+/build/
+/out/
+*.dpad
+*.dpad.bak
+*.dpad.lock
+*.tmp-*
+dotPad.ini
+*.pdb
+.vs/
