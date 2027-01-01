@@ -8,6 +8,7 @@
 #include <commdlg.h>
 #include <richedit.h>
 #include <richole.h>
+#include <tom.h>
 #include <dwmapi.h>
 #include <uxtheme.h>
 #include <shellapi.h>
@@ -18,6 +19,7 @@
 #include <memory>
 #include <optional>
 #include <limits>
+#include <climits>
 #include <filesystem>
 
 #pragma comment(lib,"comctl32.lib")
@@ -30,7 +32,8 @@
 namespace {
 using namespace dp;
 constexpr COLORREF BG=RGB(25,27,30), PANEL=RGB(32,35,39), INPUT_BG=RGB(39,43,48), EDIT=RGB(22,24,27),
-    BORDER=RGB(53,58,64), FG=RGB(224,229,235), MUTED=RGB(150,160,174), ACCENT=RGB(94,174,216), SELECTED=RGB(42,72,91), CODE_BG=RGB(12,15,18);
+    BORDER=RGB(53,58,64), FG=RGB(224,229,235), MUTED=RGB(150,160,174), ACCENT=RGB(94,174,216), SELECTED=RGB(42,72,91), CODE_BG=RGB(13,17,23), CODE_BORDER=RGB(48,54,61), CODE_FG=RGB(201,209,217), LEGACY_CODE_BG=RGB(12,15,18);
+bool isCodeColor(COLORREF color){return color==CODE_BG||color==LEGACY_CODE_BG;}
 HINSTANCE instance; HWND mainWindow; HBRUSH bgBrush,panelBrush,inputBrush,editBrush;
 bool chinese=true;
 const wchar_t* tr(const wchar_t* en,const wchar_t* zh){return chinese?zh:en;}
@@ -90,16 +93,96 @@ struct Stream{std::string data;size_t pos=0;bool fail=false;};
 DWORD CALLBACK outputStream(DWORD_PTR cookie,LPBYTE data,LONG count,LONG* written){auto& s=*(Stream*)cookie;try{if(count<0||s.data.size()+size_t(count)>MaxFile)throw std::runtime_error("Rich text too large");s.data.append((char*)data,size_t(count));*written=count;return 0;}catch(...){*written=0;s.fail=true;return 1;}}
 DWORD CALLBACK inputStream(DWORD_PTR cookie,LPBYTE data,LONG count,LONG* read){auto& s=*(Stream*)cookie;size_t n=std::min(size_t(count),s.data.size()-s.pos);std::memcpy(data,s.data.data()+s.pos,n);s.pos+=n;*read=LONG(n);return 0;}
 std::string rtfOut(HWND e){Stream s;EDITSTREAM st{(DWORD_PTR)&s,0,outputStream};SendMessageW(e,EM_STREAMOUT,SF_RTF,(LPARAM)&st);require(!st.dwError&&!s.fail&&!s.data.empty(),"Cannot read rich text");return std::move(s.data);}
-void rtfIn(HWND e,const std::string& rtf){Stream s{rtf};EDITSTREAM st{(DWORD_PTR)&s,0,inputStream};SendMessageW(e,EM_STREAMIN,SF_RTF,(LPARAM)&st);clearSecret(s.data);require(!st.dwError,"Cannot load rich text");}
+void rtfIn(HWND e,const std::string& rtf){Stream s{rtf};auto table=s.data.find("{\\colortbl");if(table!=std::string::npos){auto end=s.data.find('}',table);if(end!=std::string::npos){
+        auto replaceColor=[&](std::string_view old,std::string_view now){auto pos=s.data.find(old,table);while(pos!=std::string::npos&&pos<end){s.data.replace(pos,old.size(),now);end=end-old.size()+now.size();pos=s.data.find(old,pos+now.size());}};
+        replaceColor("\\red12\\green15\\blue18;","\\red13\\green17\\blue23;");
+        replaceColor("\\red174\\green215\\blue186;","\\red201\\green209\\blue217;");
+    }}EDITSTREAM st{(DWORD_PTR)&s,0,inputStream};SendMessageW(e,EM_STREAMIN,SF_RTF,(LPARAM)&st);clearSecret(s.data);require(!st.dwError,"Cannot load rich text");}
 std::wstring editorText(HWND e,bool crlf=true){
     GETTEXTLENGTHEX len{DWORD(GTL_NUMCHARS|GTL_PRECISE|(crlf?GTL_USECRLF:0)),1200};
     auto n=SendMessageW(e,EM_GETTEXTLENGTHEX,(WPARAM)&len,0);require(n>=0&&n<=LONG(MaxFile/2),"Page too large");
     std::wstring text(size_t(n)+1,L'\0');GETTEXTEX get{DWORD(text.size()*sizeof(wchar_t)),DWORD(crlf?GT_USECRLF:GT_DEFAULT),1200,nullptr,nullptr};
     LRESULT got=SendMessageW(e,EM_GETTEXTEX,(WPARAM)&get,(LPARAM)text.data());require(got>=0&&size_t(got)<text.size(),"Cannot get page text");text.resize(size_t(got));return text;
 }
+// Native RichEdit stores paragraph shading/borders but does not display them.
+template<class T> struct ComRelease { T* p=nullptr; ~ComRelease(){if(p)p->Release();} };
+struct CodeBand {LONG top,bottom;bool capTop,capBottom;};
+DWORD dibColor(COLORREF c){return (DWORD(GetRValue(c))<<16)|(DWORD(GetGValue(c))<<8)|GetBValue(c);}
+void paintCodeBands(HWND w){
+    RECT client{};GetClientRect(w,&client);if(client.right<24||client.bottom<4||!IsWindowVisible(w))return;
+    ComRelease<IRichEditOle> ole;
+    if(!SendMessageW(w,EM_GETOLEINTERFACE,0,(LPARAM)&ole.p)||!ole.p)return;
+    ComRelease<ITextDocument> document;
+    if(FAILED(ole.p->QueryInterface(__uuidof(ITextDocument),(void**)&document.p))||!document.p)return;
+    ComRelease<ITextRange> range;if(FAILED(document.p->Range(0,0,&range.p))||!range.p)return;
+    const LONG count=LONG(SendMessageW(w,EM_GETLINECOUNT,0,0)),first=LONG(SendMessageW(w,EM_GETFIRSTVISIBLELINE,0,0));
+    if(first<0||first>=count)return;
+    auto index=[&](LONG i){return i>=0&&i<count?LONG(SendMessageW(w,EM_LINEINDEX,WPARAM(i),0)):-1L;};
+    auto codeAt=[&](LONG i){
+        LONG cp=index(i);if(cp<0||FAILED(range.p->SetRange(cp,cp+1)))return false;
+        ComRelease<ITextFont> f;if(FAILED(range.p->GetFont(&f.p))||!f.p)return false;
+        LONG color=0;return SUCCEEDED(f.p->GetBackColor(&color))&&isCodeColor(COLORREF(color));
+    };
+    auto topAt=[&](LONG i,LONG& y){LONG cp=index(i);if(cp<0)return false;POINTL point{};point.y=LONG_MIN;
+        SendMessageW(w,EM_POSFROMCHAR,(WPARAM)&point,LPARAM(cp));if(point.y==LONG_MIN)return false;y=point.y;return true;};
+    auto endAt=[&](LONG i,LONG top){LONG cp=index(i);LONG x=0,y=0; 
+        if(cp>=0&&SUCCEEDED(range.p->SetRange(cp,cp+1))&&SUCCEEDED(range.p->GetPoint(tomStart|tomClientCoord|tomAllowOffClient|TA_BOTTOM|TA_LEFT,&x,&y))&&y>top)return y;
+        return top+scale(16,GetDpiForWindow(w));
+    };
+    std::vector<CodeBand> bands;
+    bool previous=codeAt(first-1);
+    for(LONG i=first;i<count;++i){
+        LONG top=0;if(!topAt(i,top)||top>=client.bottom)break;
+        LONG bottom=0;if(!topAt(i+1,bottom)||bottom<=top)bottom=endAt(i,top);
+        bool code=codeAt(i);
+        if(code&&bottom>0){
+            bool next=codeAt(i+1);
+            if(!bands.empty()&&previous&&bands.back().bottom==top){bands.back().bottom=bottom;bands.back().capBottom=!next;}
+            else bands.push_back({top,bottom,!previous,!next});
+        }
+        previous=code;
+        if(bottom>=client.bottom)break;
+    }
+    if(bands.empty())return;
+    const int pad=scale(3,GetDpiForWindow(w));const LONG left=pad,right=client.right-pad;
+    const LONG width=right-left,height=client.bottom;
+    if(width<=0||height<=0||uint64_t(width)*uint64_t(height)>32000000)return;
+    HDC dc=GetDC(w);if(!dc)return;HDC mem=CreateCompatibleDC(dc);
+    BITMAPINFO bmi{};bmi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bmi.bmiHeader.biWidth=width;bmi.bmiHeader.biHeight=-height;bmi.bmiHeader.biPlanes=1;bmi.bmiHeader.biBitCount=32;bmi.bmiHeader.biCompression=BI_RGB;
+    void* pixels=nullptr;HBITMAP bmp=mem?CreateDIBSection(dc,&bmi,DIB_RGB_COLORS,&pixels,nullptr,0):nullptr;
+    if(bmp&&pixels){
+        auto old=SelectObject(mem,bmp);
+        // Recolor only background pixels, preserving RichEdit glyphs, selection, IME and caret.
+        if(BitBlt(mem,0,0,width,height,dc,left,0,SRCCOPY)){
+            GdiFlush();auto* data=static_cast<DWORD*>(pixels);
+            const DWORD base=dibColor(EDIT),legacy=dibColor(LEGACY_CODE_BG),bg=dibColor(CODE_BG),border=dibColor(CODE_BORDER);
+            for(const auto& b:bands){LONG t=std::clamp(b.top,0L,height),z=std::clamp(b.bottom,0L,height);if(z<=t)continue;
+                for(LONG y=t;y<z;++y){DWORD* row=data+size_t(y)*size_t(width);
+                    for(LONG x=0;x<width;++x){DWORD c=row[x]&0xffffff;if(c==base||c==legacy)row[x]=bg;}
+                    row[0]=border;row[width-1]=border;
+                }
+                auto edge=[&](LONG y){DWORD* row=data+size_t(y)*size_t(width);for(LONG x=0;x<width;++x)if((row[x]&0xffffff)==bg)row[x]=border;};
+                if(b.capTop&&b.top>=0)edge(t);
+                if(b.capBottom&&b.bottom<=height)edge(z-1);
+                BitBlt(dc,left,t,width,z-t,mem,0,t,SRCCOPY);
+            }
+            GdiFlush();SecureZeroMemory(pixels,size_t(width)*size_t(height)*sizeof(DWORD));
+        }
+        SelectObject(mem,old);DeleteObject(bmp);
+    }
+    if(mem)DeleteDC(mem);ReleaseDC(w,dc);
+}
 LRESULT CALLBACK editorSubclass(HWND w,UINT m,WPARAM a,LPARAM l,UINT_PTR,DWORD_PTR){
+    if(m==WM_PAINT&&GetUpdateRect(w,nullptr,FALSE)){
+        InvalidateRect(w,nullptr,TRUE);
+        bool hidden=HideCaret(w)!=FALSE;auto result=DefSubclassProc(w,m,a,l);
+        try{paintCodeBands(w);}catch(...){/* Decoration never blocks editing. */}
+        if(hidden)ShowCaret(w);return result;
+    }
     if(m==WM_PASTE||(m==WM_KEYDOWN&&a=='V'&&(GetKeyState(VK_CONTROL)&0x8000))||(m==WM_KEYDOWN&&a==VK_INSERT&&(GetKeyState(VK_SHIFT)&0x8000))){SendMessageW(w,EM_PASTESPECIAL,CF_UNICODETEXT,0);return 0;}
-    return DefSubclassProc(w,m,a,l);
+    auto result=DefSubclassProc(w,m,a,l);
+    if(m==WM_VSCROLL||m==WM_MOUSEWHEEL||m==EM_SCROLL||m==EM_LINESCROLL||m==EM_SCROLLCARET||m==WM_SIZE)InvalidateRect(w,nullptr,FALSE);
+    return result;
 }
 LRESULT CALLBACK searchSubclass(HWND w,UINT m,WPARAM a,LPARAM l,UINT_PTR,DWORD_PTR){
     if(m==WM_KEYDOWN&&a==VK_RETURN){SendMessageW(mainWindow,WM_COMMAND,NEXT_SEARCH,0);return 0;}return DefSubclassProc(w,m,a,l);
@@ -134,7 +217,7 @@ struct UI {
     }
     void fonts(){
         if(uiFont)DeleteObject(uiFont);if(titleFont)DeleteObject(titleFont);if(smallFont)DeleteObject(smallFont);if(toolbarFont)DeleteObject(toolbarFont);
-        uiFont=font(dpi,10);titleFont=font(dpi,18,L"Segoe UI",FW_SEMIBOLD);smallFont=font(dpi,9);toolbarFont=font(dpi,10);
+        uiFont=font(dpi,10);titleFont=font(dpi,18,L"Segoe UI",FW_SEMIBOLD);smallFont=font(dpi,9);toolbarFont=font(dpi,9);
         for(HWND c:{tree,search,unlock})if(c)SendMessageW(c,WM_SETFONT,(WPARAM)uiFont,TRUE);
         if(tree)TreeView_SetItemHeight(tree,px(25));
     }
@@ -157,12 +240,13 @@ struct UI {
         int x=px(10),row=0;for(auto& bt:buttons){if(bt.row!=row){row=bt.row;x=px(10);}MoveWindow(bt.hwnd,x,px(row?39:5),px(bt.width),px(row?31:26),TRUE);x+=px(bt.width+3);}
         MoveWindow(search,px(12),px(91),std::max(1,s-px(24)),px(29),TRUE);MoveWindow(tree,px(6),px(130),std::max(1,s-px(12)),std::max(1,H-px(160)),TRUE);
         MoveWindow(editor,s+px(22),px(167),std::max(1,W-s-px(40)),std::max(1,H-px(199)),TRUE);
+        RECT er{};GetClientRect(editor,&er);er.left+=px(12);er.top+=px(5);er.right=std::max(er.left+1,er.right-px(12));er.bottom=std::max(er.top+1,er.bottom-px(5));SendMessageW(editor,EM_SETRECT,0,(LPARAM)&er);
         MoveWindow(unlock,(W-px(175))/2,H/2+px(20),px(175),px(38),TRUE);InvalidateRect(w,nullptr,TRUE);
     }
     int splitPixel(){RECT r{};GetClientRect(w,&r);return std::clamp(px(split),px(155),std::max(px(155),int(r.right)-px(230)));}
     CHARFORMAT2W formatting(bool code=false){
         CHARFORMAT2W c{};c.cbSize=sizeof(c);c.dwMask=CFM_FACE|CFM_SIZE|CFM_COLOR|CFM_BACKCOLOR|CFM_BOLD|CFM_ITALIC|CFM_UNDERLINE;
-        c.yHeight=(code?codePt:bodyPt)*20;c.crTextColor=code?RGB(174,215,186):FG;c.crBackColor=code?CODE_BG:EDIT;c.bCharSet=DEFAULT_CHARSET;wcsncpy_s(c.szFaceName,LF_FACESIZE,(code?codeFace:bodyFace).c_str(),_TRUNCATE);return c;
+        c.yHeight=(code?codePt:bodyPt)*20;c.crTextColor=code?CODE_FG:FG;c.crBackColor=code?CODE_BG:EDIT;c.bCharSet=DEFAULT_CHARSET;wcsncpy_s(c.szFaceName,LF_FACESIZE,(code?codeFace:bodyFace).c_str(),_TRUNCATE);return c;
     }
     void configureEditor(){
         SendMessageW(editor,EM_SETBKGNDCOLOR,0,EDIT);auto c=formatting();SendMessageW(editor,EM_SETCHARFORMAT,SCF_DEFAULT,(LPARAM)&c);
@@ -291,17 +375,17 @@ struct UI {
     void code(){
         CHARRANGE range{};SendMessageW(editor,EM_EXGETSEL,0,(LPARAM)&range);auto text=editorText(editor,false);long a=std::clamp<long>(range.cpMin,0,long(text.size())),z=std::clamp<long>(range.cpMax,a,long(text.size()));
         while(a>0&&text[a-1]!=L'\r'&&text[a-1]!=L'\n')--a;
-        while(z<long(text.size())&&text[z]!=L'\r'&&text[z]!=L'\n')++z;
+        if(z>a&&z>range.cpMin&&z<=long(text.size())&&(text[z-1]==L'\r'||text[z-1]==L'\n')){if(text[--z]==L'\n'&&z>a&&text[z-1]==L'\r')--z;}else while(z<long(text.size())&&text[z]!=L'\r'&&text[z]!=L'\n')++z;
         clearSecret(text);CHARRANGE block{a,z};SendMessageW(editor,EM_EXSETSEL,0,(LPARAM)&block);
         CHARFORMAT2W old{};old.cbSize=sizeof old;SendMessageW(editor,EM_GETCHARFORMAT,SCF_SELECTION,(LPARAM)&old);
-        bool already=(old.dwMask&CFM_BACKCOLOR)&&old.crBackColor==CODE_BG;auto c=formatting(!already);SendMessageW(editor,EM_SETCHARFORMAT,SCF_SELECTION,(LPARAM)&c);
-        SendMessageW(editor,EM_EXSETSEL,0,(LPARAM)&range);editDirty=true;mark();SetFocus(editor);
+        bool already=(old.dwMask&CFM_BACKCOLOR)&&isCodeColor(old.crBackColor);auto c=formatting(!already);SendMessageW(editor,EM_SETCHARFORMAT,SCF_SELECTION,(LPARAM)&c);
+        SendMessageW(editor,EM_EXSETSEL,0,(LPARAM)&range);InvalidateRect(editor,nullptr,FALSE);editDirty=true;mark();SetFocus(editor);
     }
     void chooseFont(bool codeMode){
         LOGFONTW lf{};lf.lfHeight=-MulDiv(codeMode?codePt:bodyPt,int(dpi),72);wcsncpy_s(lf.lfFaceName,LF_FACESIZE,(codeMode?codeFace:bodyFace).c_str(),_TRUNCATE);
         CHOOSEFONTW f{};f.lStructSize=sizeof f;f.hwndOwner=w;f.lpLogFont=&lf;f.Flags=CF_SCREENFONTS|CF_INITTOLOGFONTSTRUCT|CF_LIMITSIZE;f.nSizeMin=8;f.nSizeMax=36;
         if(ChooseFontW(&f)){auto& face=codeMode?codeFace:bodyFace;auto& pt=codeMode?codePt:bodyPt;face=lf.lfFaceName;pt=f.iPointSize/10;writeConfig();
-            if(!locked){auto c=formatting(codeMode);c.dwMask=CFM_FACE|CFM_SIZE;CHARFORMAT2W currentFormat{};currentFormat.cbSize=sizeof currentFormat;SendMessageW(editor,EM_GETCHARFORMAT,SCF_SELECTION,(LPARAM)&currentFormat);bool selectedCode=(currentFormat.dwMask&CFM_BACKCOLOR)&&currentFormat.crBackColor==CODE_BG;if(codeMode==selectedCode){SendMessageW(editor,EM_SETCHARFORMAT,SCF_SELECTION,(LPARAM)&c);editDirty=true;mark();}if(!codeMode)SendMessageW(editor,EM_SETCHARFORMAT,SCF_DEFAULT,(LPARAM)&c);}setStatus(tr(L"Font updated for selection and future formatting",L"字体已应用于选区及后续格式"));}
+            if(!locked){auto c=formatting(codeMode);c.dwMask=CFM_FACE|CFM_SIZE;CHARFORMAT2W currentFormat{};currentFormat.cbSize=sizeof currentFormat;SendMessageW(editor,EM_GETCHARFORMAT,SCF_SELECTION,(LPARAM)&currentFormat);bool selectedCode=(currentFormat.dwMask&CFM_BACKCOLOR)&&isCodeColor(currentFormat.crBackColor);if(codeMode==selectedCode){SendMessageW(editor,EM_SETCHARFORMAT,SCF_SELECTION,(LPARAM)&c);editDirty=true;mark();}if(!codeMode)SendMessageW(editor,EM_SETCHARFORMAT,SCF_DEFAULT,(LPARAM)&c);}setStatus(tr(L"Font updated for selection and future formatting",L"字体已应用于选区及后续格式"));}
     }
     void find(){
         capture();auto q=windowText(search);if(q.empty())return;CharLowerBuffW(q.data(),DWORD(q.size()));size_t n=b.pages.size();
@@ -361,17 +445,17 @@ struct UI {
         if(h->hwndFrom==editor&&h->code==EN_LINK&&!locked){auto* x=(ENLINK*)h;if(x->msg==WM_LBUTTONUP&&(GetKeyState(VK_CONTROL)&0x8000)){auto t=editorText(editor,false);if(x->chrg.cpMin>=0&&x->chrg.cpMax>=x->chrg.cpMin&&size_t(x->chrg.cpMax)<=t.size()){auto link=t.substr(x->chrg.cpMin,x->chrg.cpMax-x->chrg.cpMin);if(link.starts_with(L"https://")||link.starts_with(L"http://"))ShellExecuteW(w,L"open",link.c_str(),nullptr,nullptr,SW_SHOWNORMAL);}clearSecret(t);}return 0;}
         return 0;
     }
-    void measureMenu(MEASUREITEMSTRUCT* m){auto* t=reinterpret_cast<std::wstring*>(m->itemData);m->itemWidth=px(260);m->itemHeight=px(t&&t->empty()?9:29);}
+    void measureMenu(MEASUREITEMSTRUCT* m){auto* t=reinterpret_cast<std::wstring*>(m->itemData);m->itemWidth=px(260);m->itemHeight=px(t&&t->empty()?7:25);}
     void drawMenu(DRAWITEMSTRUCT* d){
         auto* t=reinterpret_cast<std::wstring*>(d->itemData);if(!t)return;RECT r=d->rcItem;
         fill(d->hDC,r,(d->itemState&ODS_SELECTED)?SELECTED:PANEL);if(t->empty()){line(d->hDC,r.left+px(8),(r.top+r.bottom)/2,r.right-r.left-px(16),1);return;}
         auto tab=t->find(L'\t');auto main=t->substr(0,tab);RECT text=r;text.left+=px(12);text.right-=px(12);
-        paintText(d->hDC,main,text,FG,uiFont);if(tab!=std::wstring::npos)paintText(d->hDC,t->substr(tab+1),text,MUTED,smallFont,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
+        paintText(d->hDC,main,text,FG,toolbarFont);if(tab!=std::wstring::npos)paintText(d->hDC,t->substr(tab+1),text,MUTED,smallFont,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
     }
     void drawButton(DRAWITEMSTRUCT* d){
         RECT r=d->rcItem;UINT id=d->CtlID;bool down=d->itemState&ODS_SELECTED,disabled=d->itemState&ODS_DISABLED;
         POINT p;GetCursorPos(&p);ScreenToClient(d->hwndItem,&p);bool hot=PtInRect(&r,p)&&!disabled;
-        bool active=false;if(!locked&&id>=BOLD_TEXT&&id<=CODE_TEXT){CHARFORMAT2W c{};c.cbSize=sizeof c;SendMessageW(editor,EM_GETCHARFORMAT,SCF_SELECTION,(LPARAM)&c);DWORD f=id==BOLD_TEXT?CFM_BOLD:id==ITALIC_TEXT?CFM_ITALIC:CFM_UNDERLINE;DWORD e=id==BOLD_TEXT?CFE_BOLD:id==ITALIC_TEXT?CFE_ITALIC:CFE_UNDERLINE;active=id==CODE_TEXT?((c.dwMask&CFM_BACKCOLOR)&&c.crBackColor==CODE_BG):((c.dwMask&f)&&(c.dwEffects&e));}
+        bool active=false;if(!locked&&id>=BOLD_TEXT&&id<=CODE_TEXT){CHARFORMAT2W c{};c.cbSize=sizeof c;SendMessageW(editor,EM_GETCHARFORMAT,SCF_SELECTION,(LPARAM)&c);DWORD f=id==BOLD_TEXT?CFM_BOLD:id==ITALIC_TEXT?CFM_ITALIC:CFM_UNDERLINE;DWORD e=id==BOLD_TEXT?CFE_BOLD:id==ITALIC_TEXT?CFE_ITALIC:CFE_UNDERLINE;active=id==CODE_TEXT?((c.dwMask&CFM_BACKCOLOR)&&isCodeColor(c.crBackColor)):((c.dwMask&f)&&(c.dwEffects&e));}
         fill(d->hDC,r,(down||active)?SELECTED:hot?INPUT_BG:(id==UNLOCK_BOOK?SELECTED:PANEL));
         if((d->itemState&ODS_FOCUS)&&!disabled){RECT q=r;InflateRect(&q,-2,-2);DrawFocusRect(d->hDC,&q);}
         auto s=windowText(d->hwndItem);HFONT f=toolbarFont;
