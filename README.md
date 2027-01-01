@@ -1,0 +1,55 @@
+# dotPad
+
+Lightweight portable hierarchical notebook for Windows 10/11 x64, using native Win32 and the system RichEdit control. An independent implementation, not a modification of MemPad or its executable.
+
+**0.1.0 Preview — not a finished password manager.** Test with copies of non-sensitive notes first.
+
+## Features
+
+- Dark native workspace with adjustable tree/editor splitter, page title, breadcrumb, quick search and formatting toolbar.
+- Unicode hierarchy: new page/child, rename, delete subtree, move, indent, drag-to-reparent and expansion state.
+- Bold, italic, underline and paragraph-oriented code style, with independent body/code font settings. Existing rich text retains its fonts.
+- Single-file .dpad storage; optional authenticated AES-256-GCM, PBKDF2-HMAC-SHA256 (600,000 iterations), random 128-bit salt and fresh random 96-bit nonce per save. Windows CNG only.
+- Five-minute idle lock, delayed auto-save after initial save, atomic replacement, previous complete .bak, advisory sidecar lock and external-change hash check.
+- Read-only import of plaintext MemPad 3.x (.lst/.help), UTF-8 and selectable ANSI code pages. Preserves order, hierarchy, title, body and background metadata (not applied to dark palette).
+- Current-page UTF-8 TXT / RTF export; warning before unencrypted export of a private page.
+- English/Chinese UI, basic high DPI, portable INI preferences including window position, font and last notebook path.
+
+## Build
+
+Install Visual Studio 2022 with Desktop development with C++ and CMake, then run build.cmd. The output is build/Release/dotPad.exe. The Windows CI workflow builds x64 and tests the model and CNG storage. Static MSVC runtime, Windows system libraries only.
+
+## Safety and limitations
+
+- Encrypted MemPad files must first be decrypted and saved separately in the original application. The original is never modified.
+- Encrypt/change password creates a NEW encrypted file. Original plaintext and backups remain; handle those separately.
+- Encryption protects stored content, not a compromised PC, clipboard, screenshots, memory dumps or OS paging. Memory clearing is best effort. Filename and last-open path are not encrypted. External-change checks are not a merge/sync engine.
+- No password recovery. Keep known-good backups. Preview storage is not independently audited.
+- Standard file/font dialogs and native scrollbars depend on Windows theme. Styling, IME, DPI, startup and editor behavior require interactive Windows acceptance.
+- Search navigates matching pages; no result list or inline highlight. No Markdown export, syntax highlighting, rich clipboard paste or multi-generation backup history in this preview.
+
+---
+
+# dotPad（中文）
+
+原生 Win32 / C++20 树形笔记软件，面向 Windows 10/11 x64，使用系统 RichEdit。独立开发，不修改或分发 MemPad 原程序。
+
+**0.1.0 预览版：先用非敏感数据副本测试，不作为正式密码管理器。**
+
+## 功能
+
+- 暗色原生界面、分隔条、目录树、页面标题、面包屑、搜索及格式工具栏。
+- Unicode 多级目录：新建同级/子页面、重命名、删除子树、上下移动、升降级、拖拽到目标节点下。
+- 加粗、斜体、下划线、段落式代码样式；正文与代码字体独立设置，已保存富文本保留其字体。
+- 单文件 AES-256-GCM 可选认证加密；PBKDF2-HMAC-SHA256（600,000 次），随机盐，每次保存使用全新随机 nonce。
+- 自动保存、原子替换、上一个完整版本备份、五分钟闲置锁定、外部文件变更检查及同程序写入锁。
+- 导入未加密 MemPad 3.x，保留层级、顺序、标题、正文、旧背景色元数据（暗色界面不应用原背景色）；UTF-8 和可选 ANSI 代码页。
+- 当前页 TXT / RTF 导出。中英双语、基础高 DPI 支持、便携 INI 记忆窗口位置大小及字体。
+
+构建：安装 VS 2022 C++ 桌面开发和 CMake 后运行 build.cmd，产物位于 build/Release/dotPad.exe。也可通过 Windows CI 获取测试构建。
+
+## 注意事项
+
+旧加密 .lst 需先用 MemPad 解密另存；dotPad 不写入旧数据。加密另存生成新文件，保留原有文件和备份，需自行妥善处理。加密保护文件内容而非操作系统内存、剪贴板、截图或受控电脑。文件名、最近打开路径未加密。暂未独立审计，尚需 Windows 实机验收。
+
+预览版暂不实现 Markdown 导出、语法高亮、富文本粘贴、全局结果列表、匹配高亮、多代备份或合并同步。系统文件和字体选择器外观取决于系统。
