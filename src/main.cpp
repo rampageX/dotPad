@@ -29,7 +29,7 @@
 
 namespace {
 using namespace dp;
-constexpr COLORREF BG=RGB(25,27,30), PANEL=RGB(32,35,39), INPUT=RGB(39,43,48), EDIT=RGB(22,24,27),
+constexpr COLORREF BG=RGB(25,27,30), PANEL=RGB(32,35,39), INPUT_BG=RGB(39,43,48), EDIT=RGB(22,24,27),
     BORDER=RGB(53,58,64), FG=RGB(224,229,235), MUTED=RGB(150,160,174), ACCENT=RGB(94,174,216), SELECTED=RGB(42,72,91), CODE_BG=RGB(12,15,18);
 HINSTANCE instance; HWND mainWindow; HBRUSH bgBrush,panelBrush,inputBrush,editBrush;
 bool chinese=true;
@@ -62,9 +62,9 @@ LRESULT CALLBACK promptProc(HWND w,UINT m,WPARAM a,LPARAM l){
         child(L"BUTTON",tr(L"Cancel",L"取消"),WS_TABSTOP|BS_OWNERDRAW,321,90,83,30,IDCANCEL);
         darkWindow(w);SetFocus(p->edit);return 0;
     }
-    case WM_DRAWITEM:{auto* d=(DRAWITEMSTRUCT*)l;RECT r=d->rcItem;fill(d->hDC,r,(d->itemState&ODS_SELECTED)?SELECTED:INPUT);paintText(d->hDC,windowText(d->hwndItem),r,FG,p->f,DT_CENTER|DT_SINGLELINE|DT_VCENTER);if(d->itemState&ODS_FOCUS){InflateRect(&r,-2,-2);DrawFocusRect(d->hDC,&r);}return TRUE;}
+    case WM_DRAWITEM:{auto* d=(DRAWITEMSTRUCT*)l;RECT r=d->rcItem;fill(d->hDC,r,(d->itemState&ODS_SELECTED)?SELECTED:INPUT_BG);paintText(d->hDC,windowText(d->hwndItem),r,FG,p->f,DT_CENTER|DT_SINGLELINE|DT_VCENTER);if(d->itemState&ODS_FOCUS){InflateRect(&r,-2,-2);DrawFocusRect(d->hDC,&r);}return TRUE;}
     case WM_CTLCOLORSTATIC: SetTextColor((HDC)a,FG);SetBkColor((HDC)a,BG);return (LRESULT)bgBrush;
-    case WM_CTLCOLOREDIT: SetTextColor((HDC)a,FG);SetBkColor((HDC)a,INPUT);return (LRESULT)inputBrush;
+    case WM_CTLCOLOREDIT: SetTextColor((HDC)a,FG);SetBkColor((HDC)a,INPUT_BG);return (LRESULT)inputBrush;
     case WM_COMMAND: if(LOWORD(a)==IDOK){p->value=windowText(p->edit);p->accepted=true;if(p->password)SetWindowTextW(p->edit,L"");DestroyWindow(w);return 0;}if(LOWORD(a)==IDCANCEL){DestroyWindow(w);return 0;}break;
     case WM_CLOSE:DestroyWindow(w);return 0;
     case WM_DESTROY:if(p->f)DeleteObject(p->f);p->win=nullptr;return 0;
@@ -140,10 +140,10 @@ struct UI {
     }
     void make(){
         dpi=GetDpiForWindow(w);darkWindow(w);
-        tree=CreateWindowExW(0,WC_TREEVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|TVS_HASBUTTONS|TVS_LINESATROOT|TVS_SHOWSELALWAYS|TVS_FULLROWSELECT|TVS_NOHSCROLL,0,0,0,0,w,(HMENU)ID_TREE,instance,nullptr);
+        tree=CreateWindowExW(0,WC_TREEVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|TVS_HASBUTTONS|TVS_LINESATROOT|TVS_SHOWSELALWAYS|TVS_FULLROWSELECT|TVS_NOHSCROLL,0,0,0,0,w,(HMENU)(INT_PTR)ID_TREE,instance,nullptr);
         TreeView_SetBkColor(tree,PANEL);TreeView_SetTextColor(tree,FG);TreeView_SetLineColor(tree,BORDER);SetWindowTheme(tree,L"DarkMode_Explorer",nullptr);
-        search=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,0,0,0,0,w,(HMENU)ID_SEARCH,instance,nullptr);SetWindowSubclass(search,searchSubclass,1,0);SendMessageW(search,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(px(8),px(8)));SendMessageW(search,EM_SETLIMITTEXT,1024,0);
-        editor=CreateWindowExW(0,MSFTEDIT_CLASS,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|ES_MULTILINE|ES_AUTOVSCROLL|ES_NOHIDESEL|ES_WANTRETURN,0,0,0,0,w,(HMENU)ID_EDITOR,instance,nullptr);
+        search=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,0,0,0,0,w,(HMENU)(INT_PTR)ID_SEARCH,instance,nullptr);SetWindowSubclass(search,searchSubclass,1,0);SendMessageW(search,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(px(8),px(8)));SendMessageW(search,EM_SETLIMITTEXT,1024,0);
+        editor=CreateWindowExW(0,MSFTEDIT_CLASS,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|ES_MULTILINE|ES_AUTOVSCROLL|ES_NOHIDESEL|ES_WANTRETURN,0,0,0,0,w,(HMENU)(INT_PTR)ID_EDITOR,instance,nullptr);
         require(tree&&search&&editor,"Cannot create native controls");
         SendMessageW(editor,EM_SETBKGNDCOLOR,0,EDIT);SendMessageW(editor,EM_EXLIMITTEXT,0,LONG(MaxFile/4));SendMessageW(editor,EM_SETEVENTMASK,0,ENM_CHANGE|ENM_SELCHANGE|ENM_LINK);
         SendMessageW(editor,EM_AUTOURLDETECT,AURL_ENABLEURL,0);SetWindowTheme(editor,L"DarkMode_Explorer",nullptr);SetWindowSubclass(editor,editorSubclass,1,0);
@@ -372,7 +372,7 @@ struct UI {
         RECT r=d->rcItem;UINT id=d->CtlID;bool down=d->itemState&ODS_SELECTED,disabled=d->itemState&ODS_DISABLED;
         POINT p;GetCursorPos(&p);ScreenToClient(d->hwndItem,&p);bool hot=PtInRect(&r,p)&&!disabled;
         bool active=false;if(!locked&&id>=BOLD_TEXT&&id<=CODE_TEXT){CHARFORMAT2W c{};c.cbSize=sizeof c;SendMessageW(editor,EM_GETCHARFORMAT,SCF_SELECTION,(LPARAM)&c);DWORD f=id==BOLD_TEXT?CFM_BOLD:id==ITALIC_TEXT?CFM_ITALIC:CFM_UNDERLINE;DWORD e=id==BOLD_TEXT?CFE_BOLD:id==ITALIC_TEXT?CFE_ITALIC:CFE_UNDERLINE;active=id==CODE_TEXT?((c.dwMask&CFM_BACKCOLOR)&&c.crBackColor==CODE_BG):((c.dwMask&f)&&(c.dwEffects&e));}
-        fill(d->hDC,r,(down||active)?SELECTED:hot?INPUT:(id==UNLOCK_BOOK?SELECTED:PANEL));
+        fill(d->hDC,r,(down||active)?SELECTED:hot?INPUT_BG:(id==UNLOCK_BOOK?SELECTED:PANEL));
         if((d->itemState&ODS_FOCUS)&&!disabled){RECT q=r;InflateRect(&q,-2,-2);DrawFocusRect(d->hDC,&q);}
         auto s=windowText(d->hwndItem);HFONT f=toolbarFont;
         int saved=0;if(id==BOLD_TEXT||id==ITALIC_TEXT||id==UNDERLINE_TEXT){LOGFONTW lf{};GetObjectW(toolbarFont,sizeof lf,&lf);lf.lfWeight=id==BOLD_TEXT?FW_BOLD:FW_NORMAL;lf.lfItalic=id==ITALIC_TEXT;lf.lfUnderline=id==UNDERLINE_TEXT;f=CreateFontIndirectW(&lf);saved=1;}
@@ -413,7 +413,7 @@ LRESULT CALLBACK wndProc(HWND w,UINT m,WPARAM a,LPARAM l){
         case WM_ERASEBKGND:return 1;
         case WM_MEASUREITEM:if(((MEASUREITEMSTRUCT*)l)->CtlType==ODT_MENU){ui->measureMenu((MEASUREITEMSTRUCT*)l);return TRUE;}break;
         case WM_DRAWITEM:if(((DRAWITEMSTRUCT*)l)->CtlType==ODT_MENU)ui->drawMenu((DRAWITEMSTRUCT*)l);else ui->drawButton((DRAWITEMSTRUCT*)l);return TRUE;
-        case WM_CTLCOLOREDIT:SetTextColor((HDC)a,FG);SetBkColor((HDC)a,INPUT);return (LRESULT)inputBrush;
+        case WM_CTLCOLOREDIT:SetTextColor((HDC)a,FG);SetBkColor((HDC)a,INPUT_BG);return (LRESULT)inputBrush;
         case WM_COMMAND:if(LOWORD(a)==ID_EDITOR&&HIWORD(a)==EN_CHANGE&&!ui->loading){ui->editDirty=true;ui->mark();return 0;}if(LOWORD(a)!=ID_EDITOR&&LOWORD(a)!=ID_SEARCH)ui->command(LOWORD(a));return 0;
         case WM_NOTIFY:return ui->notify((NMHDR*)l);
         case WM_TIMER:ui->timer();return 0;
@@ -433,7 +433,7 @@ LRESULT CALLBACK wndProc(HWND w,UINT m,WPARAM a,LPARAM l){
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show){
     instance=inst;INITCOMMONCONTROLSEX ic{sizeof(ic),ICC_TREEVIEW_CLASSES|ICC_STANDARD_CLASSES};InitCommonControlsEx(&ic);
     HMODULE rich=LoadLibraryW(L"Msftedit.dll");if(!rich){MessageBoxW(nullptr,L"Msftedit.dll is required.",L"dotPad",MB_ICONERROR);return 1;}
-    bgBrush=CreateSolidBrush(BG);panelBrush=CreateSolidBrush(PANEL);inputBrush=CreateSolidBrush(INPUT);editBrush=CreateSolidBrush(EDIT);ui=std::make_unique<UI>();ui->config();
+    bgBrush=CreateSolidBrush(BG);panelBrush=CreateSolidBrush(PANEL);inputBrush=CreateSolidBrush(INPUT_BG);editBrush=CreateSolidBrush(EDIT);ui=std::make_unique<UI>();ui->config();
     WNDCLASSEXW wc{sizeof(wc)};wc.hInstance=inst;wc.lpfnWndProc=wndProc;wc.lpszClassName=L"dotPadMain";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hbrBackground=bgBrush;wc.hIcon=LoadIconW(inst,MAKEINTRESOURCEW(1));RegisterClassExW(&wc);
     wc.lpfnWndProc=promptProc;wc.lpszClassName=L"dotPadPrompt";RegisterClassExW(&wc);
     auto readInt=[&](LPCWSTR k,int d){return int(GetPrivateProfileIntW(L"UI",k,d,ui->ini.c_str()));};
