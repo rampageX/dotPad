@@ -1,4 +1,4 @@
-name: Windows preview
+name: Windows build and release
 on:
   push:
   workflow_dispatch:
@@ -14,7 +14,7 @@ jobs:
         run: cmake -S . -B build -A x64
       - name: Build
         run: cmake --build build --config Release --parallel
-      - name: Test model and CNG storage
+      - name: Test model, editor and CNG storage
         run: ctest --test-dir build -C Release --output-on-failure
       - name: Record EXE size
         shell: pwsh
@@ -24,6 +24,36 @@ jobs:
           Get-FileHash $f.FullName -Algorithm SHA256
       - uses: actions/upload-artifact@v4
         with:
-          name: dotPad-preview-x64
+          name: dotPad-x64
           path: build/Release/dotPad.exe
           if-no-files-found: error
+
+  release:
+    # Only an explicit release commit on main may publish a version.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dotPad-x64
+          path: release
+      - name: Publish verified release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^project\(dotPad VERSION ([0-9]+\.[0-9]+\.[0-9]+) LANGUAGES CXX\)$/\1/p' CMakeLists.txt)
+          test -n "$version"
+          tag="v$version"
+          test "$(git log -1 --format=%s)" = "Release $tag"
+          test -s release/dotPad.exe
+          (cd release && sha256sum dotPad.exe > SHA256SUMS.txt)
+          awk '/^## / {if(seen++) exit; next} seen {print}' ChangeLog.md > release-notes.md
+          test -s release-notes.md
+          gh release create "$tag" release/dotPad.exe release/SHA256SUMS.txt --target "$GITHUB_SHA" --title "dotPad $tag" --notes-file release-notes.md --latest
+          gh release view "$tag" --json url,tagName,isDraft,isPrerelease,assets

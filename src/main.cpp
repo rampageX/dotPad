@@ -400,7 +400,7 @@ struct UI {
     void showLocked(bool l){
         locked=l;ShowWindow(tree,l?SW_HIDE:SW_SHOW);ShowWindow(editor,l?SW_HIDE:SW_SHOW);ShowWindow(search,l?SW_HIDE:SW_SHOW);ShowWindow(nextSearch,l?SW_HIDE:SW_SHOW);ShowWindow(unlock,l?SW_SHOW:SW_HIDE);
         for(auto& bt:buttons)EnableWindow(bt.hwnd,!l||bt.id==FILE_MENU||bt.id==HELP_MENU);
-        SetWindowTextW(w,L"dotPad 0.1.0");InvalidateRect(w,nullptr,TRUE);if(l)SetFocus(unlock);
+        SetWindowTextW(w,L"dotPad 1.0.0");InvalidateRect(w,nullptr,TRUE);if(l)SetFocus(unlock);
     }
     void adopt(Book book,std::wstring p,CryptoKey k,Handle h,bool unsaved){
         loading=true;SetWindowTextW(editor,L"");SendMessageW(editor,EM_EMPTYUNDOBUFFER,0,0);TreeView_DeleteAllItems(tree);cleanBook();b=std::move(book);key=std::move(k);fileLock=std::move(h);path=std::move(p);knownVersion=false;loading=false;
@@ -625,7 +625,7 @@ struct UI {
     void command(UINT id){
         if(id>=FILE_MENU&&id<=HELP_MENU){if(!locked||id==FILE_MENU||id==HELP_MENU)popup(id);return;}
         if(id==EXIT_APP){SendMessageW(w,WM_CLOSE,0,0);return;}
-        if(id==ABOUT_APP){MessageBoxW(w,tr(L"dotPad 0.1.0 Preview\nNative Windows x64 notes · Local files only\nNo network, no telemetry.",L"dotPad 0.1.0 预览版\n原生 Windows x64 笔记 · 本地文件\n无网络功能、无遥测。"),L"dotPad",MB_OK|MB_ICONINFORMATION);return;}
+        if(id==ABOUT_APP){MessageBoxW(w,tr(L"dotPad 1.0.0\nNative Windows x64 notes · Local files only\nNo network, no telemetry.",L"dotPad 1.0.0\n原生 Windows x64 笔记 · 本地文件\n无网络功能、无遥测。"),L"dotPad",MB_OK|MB_ICONINFORMATION);return;}
         if(id==NEW_BOOK){if(allowClose())newBook();return;}if(id==OPEN_BOOK){if(allowClose()){auto p=chooseFile(false,BookFilter,L"dpad");if(!p.empty())openPath(p);}return;}
         if(id==UNLOCK_BOOK){if(locked)openPath(path);return;}if(locked)return;
         switch(id){
@@ -738,7 +738,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show){
     auto readInt=[&](LPCWSTR k,int d){return int(GetPrivateProfileIntW(L"UI",k,d,ui->ini.c_str()));};
     int x=readInt(L"X",CW_USEDEFAULT),y=readInt(L"Y",CW_USEDEFAULT),width=std::clamp(readInt(L"Width",950),680,6000),height=std::clamp(readInt(L"Height",620),430,4000);
     if(x!=CW_USEDEFAULT){RECT proposed{x,y,x+width,y+height};if(!MonitorFromRect(&proposed,MONITOR_DEFAULTTONULL)){x=CW_USEDEFAULT;y=CW_USEDEFAULT;}}
-    HWND w=CreateWindowExW(WS_EX_ACCEPTFILES,L"dotPadMain",L"dotPad 0.1.0",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,x,y,width,height,nullptr,nullptr,inst,nullptr);if(!w)return 1;
+    HWND w=CreateWindowExW(WS_EX_ACCEPTFILES,L"dotPadMain",L"dotPad 1.0.0",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,x,y,width,height,nullptr,nullptr,inst,nullptr);if(!w)return 1;
     ShowWindow(w,readInt(L"Maximized",0)?SW_SHOWMAXIMIZED:show);UpdateWindow(w);ui->layout();
     int argc=0;LPWSTR* argv=CommandLineToArgvW(GetCommandLineW(),&argc);if(argv&&argc>1){try{ui->openAny(argv[1]);}catch(const std::exception& e){ui->error(e);}}if(!argv||argc<=1){wchar_t last[32768]{};GetPrivateProfileStringW(L"UI",L"LastNotebook",L"",last,32768,ui->ini.c_str());if(*last&&GetFileAttributesW(last)!=INVALID_FILE_ATTRIBUTES){try{ui->openPath(last);}catch(const std::exception& e){ui->error(e);}}}if(argv)LocalFree(argv);
     MSG msg{};while(GetMessageW(&msg,nullptr,0,0)>0){

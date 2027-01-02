@@ -1,5 +1,15 @@
 # ChangeLog / 更新记录
 
+## v1.0.0 — Initial stable release / 首个正式版
+
+- Portable native Win32 x64 hierarchical notebook with dark UI / 原生 Win32 x64 单文件便携树形笔记，暗色界面
+- Rich text: bold, italic, underline, colors, code blocks and independent font settings / 基础富文本、文字颜色、代码块及独立字体设置
+- Full-notebook search, visible highlights and F3 navigation / 全笔记搜索、高亮及 F3 定位
+- Optional AES-256-GCM encryption, password retries and idle lock / 可选加密、密码重试及闲置锁定
+- Explicit manual saving, atomic replacement, backup, external modification detection and Dropbox save validation / 手动保存、原子替换、备份、外部变更检测及 Dropbox 保存实测
+- MemPad plaintext import, TXT/RTF export, portable settings, English/Chinese UI / MemPad 明文导入、TXT/RTF 导出、便携设置及中英双语
+- User-accepted preview functionality; no document format changes from the final preview / 已验收的预览版功能；数据库格式不变
+
 ## 0.1.0 Preview — text color
 
 - Text color palette, custom color and default color / 文字颜色预设、自定义与恢复默认
