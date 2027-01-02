@@ -127,6 +127,19 @@ inline std::wstring temporaryPath(const std::wstring& path){
     std::array<uint8_t,16> r{};randomBytes(r.data(),ULONG(r.size()));std::wstring s=path+L".tmp-";
     for(auto x:r){s+=L"0123456789abcdef"[x>>4];s+=L"0123456789abcdef"[x&15];}return s;
 }
+inline bool retryableFileError(DWORD e){
+    return e==ERROR_SHARING_VIOLATION||e==ERROR_LOCK_VIOLATION||e==ERROR_ACCESS_DENIED||e==ERROR_USER_MAPPED_FILE;
+}
+template<class Action> inline DWORD fileOperation(Action&& op){
+    // Windows file scanners and sync clients can hold a just-closed file briefly.
+    // Bound retries to sharing-related errors; never delete the destination to force a save.
+    constexpr DWORD waits[]={25,50,100,200,400,600};
+    for(size_t attempt=0;;++attempt){if(op())return ERROR_SUCCESS;auto error=GetLastError();
+        if(!retryableFileError(error)||attempt>=std::size(waits))return error;Sleep(waits[attempt]);}
+}
+inline void requireFileOperation(DWORD code,const char* message){
+    if(code!=ERROR_SUCCESS)throw std::runtime_error(std::string(message)+" (Win32 "+std::to_string(code)+")");
+}
 inline void atomicSave(const std::wstring& path,const Bytes& data,bool backup){
     const auto temp=temporaryPath(path);
     Handle f(CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr));require(bool(f),"Cannot create temporary file");
@@ -135,10 +148,13 @@ inline void atomicSave(const std::wstring& path,const Bytes& data,bool backup){
         // A backup is the previous complete file, not a plaintext staging copy.
         if(backup&&GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES){
             const auto bakTemp=temporaryPath(path+L".bak");
-            if(!CopyFileW(path.c_str(),bakTemp.c_str(),TRUE))throw std::runtime_error("Cannot create backup");
-            if(!MoveFileExW(bakTemp.c_str(),(path+L".bak").c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){DeleteFileW(bakTemp.c_str());throw std::runtime_error("Cannot update backup");}
+            auto copy=fileOperation([&]{return CopyFileW(path.c_str(),bakTemp.c_str(),TRUE);});
+            if(copy!=ERROR_SUCCESS){DeleteFileW(bakTemp.c_str());requireFileOperation(copy,"Cannot create backup");}
+            auto replace=fileOperation([&]{return MoveFileExW(bakTemp.c_str(),(path+L".bak").c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH);});
+            if(replace!=ERROR_SUCCESS){DeleteFileW(bakTemp.c_str());requireFileOperation(replace,"Cannot update backup");}
         }
-        require(MoveFileExW(temp.c_str(),path.c_str(),(backup?MOVEFILE_REPLACE_EXISTING:0)|MOVEFILE_WRITE_THROUGH),"Cannot replace document (original was retained)");
+        auto result=fileOperation([&]{return MoveFileExW(temp.c_str(),path.c_str(),(backup?MOVEFILE_REPLACE_EXISTING:0)|MOVEFILE_WRITE_THROUGH);});
+        requireFileOperation(result,"Cannot replace document; original was retained");
     }catch(...){f.close();DeleteFileW(temp.c_str());throw;}
 }
 }

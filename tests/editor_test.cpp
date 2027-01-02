@@ -1,0 +1,24 @@
+// Exercise native RichEdit in Windows CI without requiring an interactive desktop.
+#include "../src/main.cpp"
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <cassert>
+#include <iostream>
+int main(){
+    auto rich=LoadLibraryW(L"Msftedit.dll");assert(rich);
+    HWND e=CreateWindowExW(0,MSFTEDIT_CLASS,L"",WS_POPUP|ES_MULTILINE,0,0,600,400,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);assert(e);
+    SetWindowTextW(e,L"abc\r\ncode one\r\ncode two\r\nend");
+    auto content=editorText(e,false);auto at=content.find(L"code one"),last=content.find(L"code two")+8;assert(at!=std::wstring::npos&&last<=content.size());
+    CHARRANGE selection{LONG(at),LONG(last)};SendMessageW(e,EM_EXSETSEL,0,(LPARAM)&selection);
+    CHARFORMAT2W c{};c.cbSize=sizeof c;c.dwMask=CFM_BACKCOLOR|CFM_FACE|CFM_SIZE|CFM_BOLD;c.crBackColor=CODE_BG;c.yHeight=220;c.dwEffects=CFE_BOLD;wcscpy_s(c.szFaceName,L"Consolas");assert(SendMessageW(e,EM_SETCHARFORMAT,SCF_SELECTION,(LPARAM)&c));
+    styleParagraphs(e,{L"Segoe UI",12},{L"Courier New",14},true);
+    CHARRANGE one{LONG(at),LONG(at+1)};SendMessageW(e,EM_EXSETSEL,0,(LPARAM)&one);
+    c={};c.cbSize=sizeof c;SendMessageW(e,EM_GETCHARFORMAT,SCF_SELECTION,(LPARAM)&c);
+    assert(c.yHeight==280&&isCodeColor(c.crBackColor)&&(c.dwEffects&CFE_BOLD));assert(std::wstring(c.szFaceName)==L"Courier New");
+    PARAFORMAT2 para{};para.cbSize=sizeof para;SendMessageW(e,EM_GETPARAFORMAT,0,(LPARAM)&para);assert(para.dySpaceBefore==60&&para.dySpaceAfter==0);
+    CHARRANGE two{LONG(last-1),LONG(last)};SendMessageW(e,EM_EXSETSEL,0,(LPARAM)&two);para={};para.cbSize=sizeof para;SendMessageW(e,EM_GETPARAFORMAT,0,(LPARAM)&para);assert(para.dySpaceAfter==60&&para.dySpaceBefore==0);
+    // Search does not require setting document character formatting.
+    FINDTEXTEXW ft{};ft.chrg={0,-1};wchar_t query[]=L"CODE";ft.lpstrText=query;assert(SendMessageW(e,EM_FINDTEXTEXW,FR_DOWN,(LPARAM)&ft)==LONG(at));
+    assert(editorText(e,false)==content);DestroyWindow(e);FreeLibrary(rich);std::cout<<"Native RichEdit style and search tests passed\n";
+}

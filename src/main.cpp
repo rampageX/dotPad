@@ -9,6 +9,7 @@
 #include <richedit.h>
 #include <richole.h>
 #include <tom.h>
+#include <oleauto.h>
 #include <dwmapi.h>
 #include <uxtheme.h>
 #include <shellapi.h>
@@ -28,6 +29,7 @@
 #pragma comment(lib,"dwmapi.lib")
 #pragma comment(lib,"uxtheme.lib")
 #pragma comment(lib,"shell32.lib")
+#pragma comment(lib,"oleaut32.lib")
 
 namespace {
 using namespace dp;
@@ -47,7 +49,7 @@ HFONT font(UINT dpi,int points,const wchar_t* face=L"Segoe UI",int weight=FW_NOR
 void fill(HDC dc,RECT r,COLORREF c){HBRUSH b=CreateSolidBrush(c);FillRect(dc,&r,b);DeleteObject(b);}
 void line(HDC dc,int x,int y,int w,int h,COLORREF c=BORDER){fill(dc,{x,y,x+w,y+h},c);}
 enum Cmd:UINT {FILE_MENU=100,EDIT_MENU,PAGE_MENU,SETTINGS_MENU,HELP_MENU,NEW_BOOK,OPEN_BOOK,SAVE_BOOK,SAVE_AS,IMPORT_MEM,EXPORT_TEXT,EXPORT_RTF,ENCRYPT_BOOK,LOCK_BOOK,UNLOCK_BOOK,EXIT_APP,
-    NEW_NODE,NEW_CHILD,RENAME_NODE,DELETE_NODE,MOVE_UP,MOVE_DOWN,INDENT_NODE,OUTDENT_NODE,EXPAND_ALL,COLLAPSE_ALL,BOLD_TEXT,ITALIC_TEXT,UNDERLINE_TEXT,CODE_TEXT,UNDO_TEXT,REDO_TEXT,CUT_TEXT,COPY_TEXT,PASTE_TEXT,SEARCH_TEXT,NEXT_SEARCH,BODY_FONT,CODE_FONT,LANGUAGE,ABOUT_APP};
+    NEW_NODE,NEW_CHILD,RENAME_NODE,DELETE_NODE,MOVE_UP,MOVE_DOWN,INDENT_NODE,OUTDENT_NODE,EXPAND_ALL,COLLAPSE_ALL,BOLD_TEXT,ITALIC_TEXT,UNDERLINE_TEXT,CODE_TEXT,UNDO_TEXT,REDO_TEXT,CUT_TEXT,COPY_TEXT,PASTE_TEXT,SEARCH_TEXT,NEXT_SEARCH,FONT_SETTINGS,LANGUAGE,ABOUT_APP};
 constexpr UINT ID_TREE=300, ID_EDITOR=301, ID_SEARCH=302;
 struct Prompt {std::wstring title,label,value;bool password=false,accepted=false;HWND edit=nullptr,win=nullptr;HFONT f=nullptr;};
 LRESULT CALLBACK promptProc(HWND w,UINT m,WPARAM a,LPARAM l){
@@ -89,6 +91,39 @@ std::wstring chooseFile(bool save,const wchar_t* filter,const wchar_t* extension
 }
 constexpr wchar_t BookFilter[]=L"dotPad (*.dpad)\0*.dpad\0All files (*.*)\0*.*\0\0";
 constexpr wchar_t ImportFilter[]=L"MemPad (*.lst;*.help)\0*.lst;*.help\0All files (*.*)\0*.*\0\0";
+struct FontSpec {std::wstring face;int pt;};
+struct FontDialog {std::array<FontSpec,5> specs;std::array<HWND,5> rows{};HWND win=nullptr;HFONT f=nullptr;bool accepted=false;};
+std::wstring fontLabel(const FontSpec& s){return s.face+L"  ·  "+std::to_wstring(s.pt)+L" pt";}
+LRESULT CALLBACK fontsProc(HWND w,UINT m,WPARAM a,LPARAM l){
+    auto* p=reinterpret_cast<FontDialog*>(GetWindowLongPtrW(w,GWLP_USERDATA));
+    if(m==WM_NCCREATE){p=(FontDialog*)((CREATESTRUCTW*)l)->lpCreateParams;SetWindowLongPtrW(w,GWLP_USERDATA,(LONG_PTR)p);p->win=w;}
+    if(!p)return DefWindowProcW(w,m,a,l);
+    switch(m){
+    case WM_CREATE:{
+        UINT dpi=GetDpiForWindow(w);auto sc=[&](int v){return scale(v,dpi);};p->f=font(dpi,10);
+        auto child=[&](const wchar_t* c,const wchar_t* t,DWORD style,int x,int y,int wi,int he,int id){auto h=CreateWindowExW(0,c,t,WS_CHILD|WS_VISIBLE|style,sc(x),sc(y),sc(wi),sc(he),w,(HMENU)(INT_PTR)id,instance,nullptr);SendMessageW(h,WM_SETFONT,(WPARAM)p->f,TRUE);return h;};
+        const wchar_t* labels[]={tr(L"Menu",L"菜单"),tr(L"Toolbar",L"工具栏"),tr(L"Tree",L"树型列表"),tr(L"Body",L"正文"),tr(L"Code",L"代码")};
+        for(int i=0;i<5;++i){int y=16+i*45;child(L"STATIC",labels[i],SS_CENTERIMAGE,18,y,106,32,0);p->rows[i]=child(L"BUTTON",fontLabel(p->specs[i]).c_str(),BS_OWNERDRAW|WS_TABSTOP,128,y,324,32,500+i);}
+        child(L"BUTTON",tr(L"OK",L"确定"),BS_OWNERDRAW|WS_TABSTOP,256,252,94,32,IDOK);child(L"BUTTON",tr(L"Cancel",L"取消"),BS_OWNERDRAW|WS_TABSTOP,358,252,94,32,IDCANCEL);
+        darkWindow(w);return 0;
+    }
+    case WM_CTLCOLORSTATIC:SetTextColor((HDC)a,FG);SetBkColor((HDC)a,BG);return (LRESULT)bgBrush;
+    case WM_DRAWITEM:{auto* d=(DRAWITEMSTRUCT*)l;auto r=d->rcItem;fill(d->hDC,r,d->itemState&ODS_SELECTED?SELECTED:INPUT_BG);paintText(d->hDC,windowText(d->hwndItem),r,FG,p->f,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);if(d->itemState&ODS_FOCUS){InflateRect(&r,-2,-2);DrawFocusRect(d->hDC,&r);}return TRUE;}
+    case WM_COMMAND:{auto id=LOWORD(a);if(id==IDOK){p->accepted=true;DestroyWindow(w);return 0;}if(id==IDCANCEL){DestroyWindow(w);return 0;}if(id>=500&&id<505){
+        auto& choice=p->specs[id-500];LOGFONTW lf{};lf.lfHeight=-MulDiv(choice.pt,int(GetDpiForWindow(w)),72);wcsncpy_s(lf.lfFaceName,LF_FACESIZE,choice.face.c_str(),_TRUNCATE);
+        CHOOSEFONTW f{};f.lStructSize=sizeof f;f.hwndOwner=w;f.lpLogFont=&lf;f.Flags=CF_SCREENFONTS|CF_INITTOLOGFONTSTRUCT|CF_LIMITSIZE;f.nSizeMin=8;f.nSizeMax=id<503?18:36;
+        if(ChooseFontW(&f)){choice.face=lf.lfFaceName;choice.pt=f.iPointSize/10;SetWindowTextW(p->rows[id-500],fontLabel(choice).c_str());InvalidateRect(p->rows[id-500],nullptr,TRUE);}return 0;}break;}
+    case WM_CLOSE:DestroyWindow(w);return 0;
+    case WM_DESTROY:if(p->f)DeleteObject(p->f);p->win=nullptr;return 0;
+    }return DefWindowProcW(w,m,a,l);
+}
+bool editFonts(std::array<FontSpec,5>& specs){
+    FontDialog p{specs};UINT dpi=GetDpiForWindow(mainWindow);RECT r{0,0,scale(470,dpi),scale(300,dpi)};AdjustWindowRectEx(&r,WS_CAPTION|WS_SYSMENU,FALSE,WS_EX_DLGMODALFRAME);
+    RECT parent{};GetWindowRect(mainWindow,&parent);HWND w=CreateWindowExW(WS_EX_DLGMODALFRAME,L"dotPadFonts",tr(L"Font settings",L"字体设置"),WS_CAPTION|WS_SYSMENU|WS_POPUP,parent.left+(parent.right-parent.left-r.right+r.left)/2,parent.top+(parent.bottom-parent.top-r.bottom+r.top)/2,r.right-r.left,r.bottom-r.top,mainWindow,nullptr,instance,&p);
+    if(!w)return false;EnableWindow(mainWindow,FALSE);ShowWindow(w,SW_SHOW);SetFocus(p.rows[0]);MSG msg{};
+    while(p.win&&GetMessageW(&msg,nullptr,0,0)>0){if(msg.message==WM_KEYDOWN&&msg.wParam==VK_ESCAPE){SendMessageW(w,WM_CLOSE,0,0);continue;}if(!IsDialogMessageW(w,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}}
+    EnableWindow(mainWindow,TRUE);SetForegroundWindow(mainWindow);if(msg.message==WM_QUIT)PostQuitMessage(int(msg.wParam));if(p.accepted)specs=std::move(p.specs);return p.accepted;
+}
 struct Stream{std::string data;size_t pos=0;bool fail=false;};
 DWORD CALLBACK outputStream(DWORD_PTR cookie,LPBYTE data,LONG count,LONG* written){auto& s=*(Stream*)cookie;try{if(count<0||s.data.size()+size_t(count)>MaxFile)throw std::runtime_error("Rich text too large");s.data.append((char*)data,size_t(count));*written=count;return 0;}catch(...){*written=0;s.fail=true;return 1;}}
 DWORD CALLBACK inputStream(DWORD_PTR cookie,LPBYTE data,LONG count,LONG* read){auto& s=*(Stream*)cookie;size_t n=std::min(size_t(count),s.data.size()-s.pos);std::memcpy(data,s.data.data()+s.pos,n);s.pos+=n;*read=LONG(n);return 0;}
@@ -106,6 +141,31 @@ std::wstring editorText(HWND e,bool crlf=true){
 }
 // Native RichEdit stores paragraph shading/borders but does not display them.
 template<class T> struct ComRelease { T* p=nullptr; ~ComRelease(){if(p)p->Release();} };
+void styleParagraphs(HWND e,const FontSpec& body,const FontSpec& code,bool fonts){
+    ComRelease<IRichEditOle> ole;if(!SendMessageW(e,EM_GETOLEINTERFACE,0,(LPARAM)&ole.p)||!ole.p)return;
+    ComRelease<ITextDocument> doc;if(FAILED(ole.p->QueryInterface(__uuidof(ITextDocument),(void**)&doc.p))||!doc.p)return;
+    ComRelease<ITextRange> range;if(FAILED(doc.p->Range(0,0,&range.p))||!range.p)return;
+    auto text=editorText(e,false);struct Paragraph {LONG a,z;bool code;};std::vector<Paragraph> paras;
+    for(LONG a=0;a<LONG(text.size());){LONG z=a;while(z<LONG(text.size())&&text[z]!=L'\r'&&text[z]!=L'\n')++z;
+        LONG next=z;if(next<LONG(text.size())){++next;if(text[z]==L'\r'&&next<LONG(text.size())&&text[next]==L'\n')++next;}
+        bool marked=false;if(SUCCEEDED(range.p->SetRange(a,a+1))){ComRelease<ITextFont> f;if(SUCCEEDED(range.p->GetFont(&f.p))&&f.p){LONG bg=0;marked=SUCCEEDED(f.p->GetBackColor(&bg))&&isCodeColor(COLORREF(bg));}}
+        paras.push_back({a,z,marked});a=next;
+    }clearSecret(text);
+    LONG ignored=0;bool suspended=SUCCEEDED(doc.p->Undo(tomSuspend,&ignored));
+    for(size_t i=0;i<paras.size();++i){const auto& p=paras[i];if(FAILED(range.p->SetRange(p.a,p.a+1)))continue;
+        ComRelease<ITextPara> para;if(SUCCEEDED(range.p->GetPara(&para.p))&&para.p){
+            float before=p.code&&(i==0||!paras[i-1].code)?3.0f:0.0f,after=p.code&&(i+1==paras.size()||!paras[i+1].code)?3.0f:0.0f,old=0;
+            if(SUCCEEDED(para.p->GetSpaceBefore(&old))&&old!=before)para.p->SetSpaceBefore(before);
+            if(SUCCEEDED(para.p->GetSpaceAfter(&old))&&old!=after)para.p->SetSpaceAfter(after);
+        }
+        if(fonts&&p.z>p.a&&SUCCEEDED(range.p->SetRange(p.a,p.z))){ComRelease<ITextFont> f;if(SUCCEEDED(range.p->GetFont(&f.p))&&f.p){const auto& spec=p.code?code:body;
+            BSTR old=nullptr;bool same=SUCCEEDED(f.p->GetName(&old))&&old&&spec.face==old;if(old)SysFreeString(old);
+            if(!same){BSTR face=SysAllocString(spec.face.c_str());if(face){f.p->SetName(face);SysFreeString(face);}}
+            float size=0;if(FAILED(f.p->GetSize(&size))||size!=float(spec.pt))f.p->SetSize(float(spec.pt));
+        }}
+    }
+    if(suspended)doc.p->Undo(tomResume,&ignored);
+}
 struct CodeBand {LONG top,bottom;bool capTop,capBottom;};
 DWORD dibColor(COLORREF c){return (DWORD(GetRValue(c))<<16)|(DWORD(GetGValue(c))<<8)|GetBValue(c);}
 void paintCodeBands(HWND w){
@@ -130,20 +190,35 @@ void paintCodeBands(HWND w){
         return top+scale(16,GetDpiForWindow(w));
     };
     std::vector<CodeBand> bands;
+    struct VisualLine {LONG cp,end,top,bottom;};std::vector<VisualLine> lines;
     bool previous=codeAt(first-1);
     for(LONG i=first;i<count;++i){
         LONG top=0;if(!topAt(i,top)||top>=client.bottom)break;
-        LONG bottom=0;if(!topAt(i+1,bottom)||bottom<=top)bottom=endAt(i,top);
-        bool code=codeAt(i);
+        LONG bottom=0;if(!topAt(i+1,bottom)||bottom<=top)bottom=endAt(i,top)+(codeAt(i)?scale(4,GetDpiForWindow(w)):0);
+        LONG cp=index(i), nextCp=index(i+1);if(nextCp<0){GETTEXTLENGTHEX gl{GTL_NUMCHARS|GTL_PRECISE,1200};nextCp=LONG(SendMessageW(w,EM_GETTEXTLENGTHEX,(WPARAM)&gl,0));}
+        lines.push_back({cp,nextCp,top,bottom});bool code=codeAt(i);
         if(code&&bottom>0){
             bool next=codeAt(i+1);
             if(!bands.empty()&&previous&&bands.back().bottom==top){bands.back().bottom=bottom;bands.back().capBottom=!next;}
-            else bands.push_back({top,bottom,!previous,!next});
+            else bands.push_back({top-(previous?0:scale(4,GetDpiForWindow(w))),bottom,!previous,!next});
         }
         previous=code;
         if(bottom>=client.bottom)break;
     }
-    if(bands.empty())return;
+    // Match rectangles are decoration only (never written to RTF).
+    std::vector<RECT> highlights;auto query=windowText(GetDlgItem(mainWindow,ID_SEARCH));
+    if(!query.empty()&&!lines.empty()){
+        LONG from=std::max(0L,lines.front().cp-LONG(query.size())),until=lines.back().end;
+        while(from<until&&highlights.size()<4096){FINDTEXTEXW ft{};ft.chrg={from,until};ft.lpstrText=query.data();
+            auto found=SendMessageW(w,EM_FINDTEXTEXW,FR_DOWN,(LPARAM)&ft);if(found<0||ft.chrgText.cpMax<=from)break;
+            for(const auto& row:lines){LONG a=std::max(row.cp,ft.chrgText.cpMin),z=std::min(row.end,ft.chrgText.cpMax);if(z<=a)continue;
+                POINTL p{},q{};SendMessageW(w,EM_POSFROMCHAR,(WPARAM)&p,a);SendMessageW(w,EM_POSFROMCHAR,(WPARAM)&q,z);
+                if(q.y!=p.y){LONG x=0,y=0;if(SUCCEEDED(range.p->SetRange(z-1,z))&&SUCCEEDED(range.p->GetPoint(tomStart|tomClientCoord|tomAllowOffClient|TA_TOP|TA_RIGHT,&x,&y)))q.x=x;else continue;}
+                if(q.x>p.x)highlights.push_back({p.x,row.top,q.x,row.bottom});
+            }from=ft.chrgText.cpMax;
+        }
+    }clearSecret(query);
+    if(bands.empty()&&highlights.empty())return;
     const int pad=scale(3,GetDpiForWindow(w));const LONG left=pad,right=client.right-pad;
     const LONG width=right-left,height=client.bottom;
     if(width<=0||height<=0||uint64_t(width)*uint64_t(height)>32000000)return;
@@ -164,9 +239,12 @@ void paintCodeBands(HWND w){
                 auto edge=[&](LONG y){DWORD* row=data+size_t(y)*size_t(width);for(LONG x=0;x<width;++x)if((row[x]&0xffffff)==bg)row[x]=border;};
                 if(b.capTop&&b.top>=0)edge(t);
                 if(b.capBottom&&b.bottom<=height)edge(z-1);
-                BitBlt(dc,left,t,width,z-t,mem,0,t,SRCCOPY);
+                
             }
-            GdiFlush();SecureZeroMemory(pixels,size_t(width)*size_t(height)*sizeof(DWORD));
+            for(const auto& h:highlights){LONG x0=std::clamp(h.left-left,0L,width),x1=std::clamp(h.right-left,0L,width),y0=std::clamp(h.top,0L,height),y1=std::clamp(h.bottom,0L,height);
+                const DWORD yellow=dibColor(RGB(112,82,20));for(LONG y=y0;y<y1;++y){DWORD* row=data+size_t(y)*size_t(width);for(LONG x=x0;x<x1;++x){DWORD c=row[x]&0xffffff;if(c==base||c==legacy||c==bg)row[x]=yellow;}}
+            }
+            BitBlt(dc,left,0,width,height,mem,0,0,SRCCOPY);GdiFlush();SecureZeroMemory(pixels,size_t(width)*size_t(height)*sizeof(DWORD));
         }
         SelectObject(mem,old);DeleteObject(bmp);
     }
@@ -185,19 +263,24 @@ LRESULT CALLBACK editorSubclass(HWND w,UINT m,WPARAM a,LPARAM l,UINT_PTR,DWORD_P
     return result;
 }
 LRESULT CALLBACK searchSubclass(HWND w,UINT m,WPARAM a,LPARAM l,UINT_PTR,DWORD_PTR){
-    if(m==WM_KEYDOWN&&a==VK_RETURN){SendMessageW(mainWindow,WM_COMMAND,NEXT_SEARCH,0);return 0;}return DefSubclassProc(w,m,a,l);
+    if(m==WM_KEYDOWN&&a==VK_RETURN){SendMessageW(mainWindow,WM_COMMAND,NEXT_SEARCH,0);return 0;}if(m==WM_KEYDOWN&&a==VK_ESCAPE){SetWindowTextW(w,L"");return 0;}return DefSubclassProc(w,m,a,l);
 }
 struct Button {HWND hwnd=nullptr;UINT id;const wchar_t* en;const wchar_t* zh;int width;int row;};
 struct UI {
-    HWND w=nullptr,tree=nullptr,editor=nullptr,search=nullptr,unlock=nullptr;UINT dpi=96;HFONT uiFont=nullptr,titleFont=nullptr,smallFont=nullptr,toolbarFont=nullptr;
+    HWND w=nullptr,tree=nullptr,editor=nullptr,search=nullptr,unlock=nullptr,nextSearch=nullptr;UINT dpi=96;HFONT uiFont=nullptr,titleFont=nullptr,smallFont=nullptr,toolbarFont=nullptr,menuFont=nullptr,treeFont=nullptr;
     Book b;CryptoKey key;Handle fileLock;std::array<uint8_t,32> expectedHash{};bool knownVersion=false;std::wstring path,ini;bool locked=false,dirty=false,editDirty=false,loading=false,splitDrag=false,treeDrag=false,autoFailed=false;size_t dragFrom=0;
-    uint32_t current=0;int split=235;ULONGLONG changed=0,lastInput=0;std::wstring status,bodyFace=L"Segoe UI",codeFace=L"Consolas";int bodyPt=12,codePt=11;
+    uint32_t current=0;int split=235;ULONGLONG changed=0,lastInput=0;std::wstring status,bodyFace=L"Segoe UI",codeFace=L"Consolas";int bodyPt=12,codePt=11;FontSpec menuSpec{L"Segoe UI",9},toolbarSpec{L"Segoe UI",9},treeSpec{L"Segoe UI",10};std::wstring searchQuery;LONG searchEnd=-1;size_t searchPage=SIZE_MAX;
     std::vector<HTREEITEM> items;
     std::vector<Button> buttons{
         {nullptr,FILE_MENU,L"File",L"文件",54,0},{nullptr,EDIT_MENU,L"Edit",L"编辑",55,0},{nullptr,PAGE_MENU,L"Page",L"页面",57,0},{nullptr,SETTINGS_MENU,L"Settings",L"设置",72,0},{nullptr,HELP_MENU,L"Help",L"帮助",54,0},
         {nullptr,NEW_NODE,L"+ Page",L"+ 页面",76,1},{nullptr,NEW_CHILD,L"+ Child",L"+ 子页",76,1},{nullptr,SAVE_BOOK,L"Save",L"保存",56,1},{nullptr,UNDO_TEXT,L"↶",L"↶",35,1},{nullptr,REDO_TEXT,L"↷",L"↷",35,1},
         {nullptr,BOLD_TEXT,L"B",L"B",35,1},{nullptr,ITALIC_TEXT,L"I",L"I",35,1},{nullptr,UNDERLINE_TEXT,L"U",L"U",35,1},{nullptr,CODE_TEXT,L"</> Code",L"</> 代码",87,1},{nullptr,LOCK_BOOK,L"Lock",L"锁定",62,1}};
     int px(int n) const{return scale(n,dpi);}
+    int menuExtra()const{return std::max(0,menuSpec.pt-9)*2;}
+    int toolbarExtra()const{return std::max(0,toolbarSpec.pt-9)*2;}
+    int headerExtra()const{return menuExtra()+toolbarExtra();}
+    int buttonWidth(const Button& b)const{return px(b.width*std::max(9,b.row?toolbarSpec.pt:menuSpec.pt)/9);}
+    int minWidth()const{int a=px(24),b=px(24);for(const auto& bt:buttons)(bt.row?b:a)+=buttonWidth(bt)+px(3);return std::max(px(680),std::max(a,b)+px(16));}
     void error(const std::exception& e){MessageBoxW(w,wide(e.what()).c_str(),L"dotPad",MB_ICONERROR|MB_OK);}
     void setStatus(std::wstring s){status=std::move(s);InvalidateRect(w,nullptr,FALSE);}
     void mark(){if(loading||locked)return;dirty=true;changed=GetTickCount64();autoFailed=false;InvalidateRect(w,nullptr,FALSE);}
@@ -207,19 +290,22 @@ struct UI {
         auto get=[&](LPCWSTR name,LPCWSTR fallback){wchar_t s[512];GetPrivateProfileStringW(L"UI",name,fallback,s,512,ini.c_str());return std::wstring(s);};
         chinese=GetPrivateProfileIntW(L"UI",L"Chinese",PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_CHINESE,ini.c_str())!=0;
         split=std::clamp(int(GetPrivateProfileIntW(L"UI",L"Split",235,ini.c_str())),160,600);
+        menuSpec={get(L"MenuFont",L"Segoe UI"),std::clamp(int(GetPrivateProfileIntW(L"UI",L"MenuSize",9,ini.c_str())),8,18)};
+        toolbarSpec={get(L"ToolbarFont",L"Segoe UI"),std::clamp(int(GetPrivateProfileIntW(L"UI",L"ToolbarSize",9,ini.c_str())),8,18)};
+        treeSpec={get(L"TreeFont",L"Segoe UI"),std::clamp(int(GetPrivateProfileIntW(L"UI",L"TreeSize",10,ini.c_str())),8,18)};
         bodyFace=get(L"BodyFont",L"Segoe UI");codeFace=get(L"CodeFont",L"Consolas");bodyPt=std::clamp(int(GetPrivateProfileIntW(L"UI",L"BodySize",12,ini.c_str())),8,36);codePt=std::clamp(int(GetPrivateProfileIntW(L"UI",L"CodeSize",11,ini.c_str())),8,36);
     }
     void writeConfig(){
         if(GetFileAttributesW(ini.c_str())==INVALID_FILE_ATTRIBUTES){Handle f(CreateFileW(ini.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr));if(f){WORD bom=0xfeff;DWORD got;WriteFile(f.h,&bom,sizeof bom,&got,nullptr);}}
         auto put=[&](LPCWSTR n,const std::wstring& v){WritePrivateProfileStringW(L"UI",n,v.c_str(),ini.c_str());};
-        put(L"LastNotebook",path);put(L"Chinese",chinese?L"1":L"0");put(L"Split",std::to_wstring(split));put(L"BodyFont",bodyFace);put(L"CodeFont",codeFace);put(L"BodySize",std::to_wstring(bodyPt));put(L"CodeSize",std::to_wstring(codePt));
+        put(L"MenuFont",menuSpec.face);put(L"MenuSize",std::to_wstring(menuSpec.pt));put(L"ToolbarFont",toolbarSpec.face);put(L"ToolbarSize",std::to_wstring(toolbarSpec.pt));put(L"TreeFont",treeSpec.face);put(L"TreeSize",std::to_wstring(treeSpec.pt));put(L"LastNotebook",path);put(L"Chinese",chinese?L"1":L"0");put(L"Split",std::to_wstring(split));put(L"BodyFont",bodyFace);put(L"CodeFont",codeFace);put(L"BodySize",std::to_wstring(bodyPt));put(L"CodeSize",std::to_wstring(codePt));
         RECT r{};GetWindowRect(w,&r);if(!IsZoomed(w)&&!IsIconic(w)){put(L"X",std::to_wstring(r.left));put(L"Y",std::to_wstring(r.top));put(L"Width",std::to_wstring(r.right-r.left));put(L"Height",std::to_wstring(r.bottom-r.top));}put(L"Maximized",IsZoomed(w)?L"1":L"0");
     }
     void fonts(){
-        if(uiFont)DeleteObject(uiFont);if(titleFont)DeleteObject(titleFont);if(smallFont)DeleteObject(smallFont);if(toolbarFont)DeleteObject(toolbarFont);
-        uiFont=font(dpi,10);titleFont=font(dpi,18,L"Segoe UI",FW_SEMIBOLD);smallFont=font(dpi,9);toolbarFont=font(dpi,9);
-        for(HWND c:{tree,search,unlock})if(c)SendMessageW(c,WM_SETFONT,(WPARAM)uiFont,TRUE);
-        if(tree)TreeView_SetItemHeight(tree,px(25));
+        if(uiFont)DeleteObject(uiFont);if(titleFont)DeleteObject(titleFont);if(smallFont)DeleteObject(smallFont);if(toolbarFont)DeleteObject(toolbarFont);if(menuFont)DeleteObject(menuFont);if(treeFont)DeleteObject(treeFont);
+        uiFont=font(dpi,10);titleFont=font(dpi,18,L"Segoe UI",FW_SEMIBOLD);smallFont=font(dpi,9);toolbarFont=font(dpi,toolbarSpec.pt,toolbarSpec.face.c_str());menuFont=font(dpi,menuSpec.pt,menuSpec.face.c_str());treeFont=font(dpi,treeSpec.pt,treeSpec.face.c_str());
+        for(HWND c:{search,unlock})if(c)SendMessageW(c,WM_SETFONT,(WPARAM)uiFont,TRUE);
+        if(tree){SendMessageW(tree,WM_SETFONT,(WPARAM)treeFont,TRUE);TreeView_SetItemHeight(tree,px(std::max(25,treeSpec.pt*2+6)));}
     }
     void make(){
         dpi=GetDpiForWindow(w);darkWindow(w);
@@ -232,14 +318,14 @@ struct UI {
         SendMessageW(editor,EM_AUTOURLDETECT,AURL_ENABLEURL,0);SetWindowTheme(editor,L"DarkMode_Explorer",nullptr);SetWindowSubclass(editor,editorSubclass,1,0);
         for(auto& btt:buttons){btt.hwnd=CreateWindowExW(0,L"BUTTON",L"",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW|WS_TABSTOP,0,0,0,0,w,(HMENU)(INT_PTR)btt.id,instance,nullptr);}
         unlock=CreateWindowExW(0,L"BUTTON",L"",WS_CHILD|BS_OWNERDRAW|WS_TABSTOP,0,0,0,0,w,(HMENU)UNLOCK_BOOK,instance,nullptr);
-        fonts();labels();newBook();SetTimer(w,1,1000,nullptr);lastInput=GetTickCount64();
+        nextSearch=CreateWindowExW(0,L"BUTTON",L"",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW|WS_TABSTOP,0,0,0,0,w,(HMENU)(INT_PTR)NEXT_SEARCH,instance,nullptr);fonts();labels();newBook();SetTimer(w,1,1000,nullptr);lastInput=GetTickCount64();
     }
-    void labels(){SendMessageW(search,EM_SETCUEBANNER,TRUE,(LPARAM)tr(L"Find notes…",L"搜索笔记…"));for(auto& x:buttons)SetWindowTextW(x.hwnd,tr(x.en,x.zh));SetWindowTextW(unlock,tr(L"Unlock notebook",L"解锁笔记"));InvalidateRect(w,nullptr,TRUE);}
+    void labels(){SendMessageW(search,EM_SETCUEBANNER,TRUE,(LPARAM)tr(L"Find notes…",L"搜索笔记…"));for(auto& x:buttons)SetWindowTextW(x.hwnd,tr(x.en,x.zh));SetWindowTextW(unlock,tr(L"Unlock notebook",L"解锁笔记"));SetWindowTextW(nextSearch,tr(L"Next · F3",L"下一项 · F3"));InvalidateRect(w,nullptr,TRUE);}
     void layout(){
         RECT r;GetClientRect(w,&r);int W=r.right,H=r.bottom,s=std::clamp(px(split),px(155),std::max(px(155),W-px(230)));
-        int x=px(10),row=0;for(auto& bt:buttons){if(bt.row!=row){row=bt.row;x=px(10);}MoveWindow(bt.hwnd,x,px(row?39:5),px(bt.width),px(row?31:26),TRUE);x+=px(bt.width+3);}
-        MoveWindow(search,px(12),px(91),std::max(1,s-px(24)),px(29),TRUE);MoveWindow(tree,px(6),px(130),std::max(1,s-px(12)),std::max(1,H-px(160)),TRUE);
-        MoveWindow(editor,s+px(22),px(167),std::max(1,W-s-px(40)),std::max(1,H-px(199)),TRUE);
+        int x=px(10),row=0;for(auto& bt:buttons){if(bt.row!=row){row=bt.row;x=px(10);}MoveWindow(bt.hwnd,x,px(row?39+menuExtra():5),buttonWidth(bt),px(row?31+toolbarExtra():26+menuExtra()),TRUE);x+=buttonWidth(bt)+px(3);}
+        MoveWindow(search,s+px(22),px(88+headerExtra()),std::max(1,W-s-px(142)),px(28),TRUE);MoveWindow(nextSearch,W-px(109),px(88+headerExtra()),px(88),px(28),TRUE);MoveWindow(tree,px(6),px(116+headerExtra()),std::max(1,s-px(12)),std::max(1,H-px(146+headerExtra())),TRUE);
+        MoveWindow(editor,s+px(22),px(194+headerExtra()),std::max(1,W-s-px(40)),std::max(1,H-px(226+headerExtra())),TRUE);
         RECT er{};GetClientRect(editor,&er);er.left+=px(12);er.top+=px(5);er.right=std::max(er.left+1,er.right-px(12));er.bottom=std::max(er.top+1,er.bottom-px(5));SendMessageW(editor,EM_SETRECT,0,(LPARAM)&er);
         MoveWindow(unlock,(W-px(175))/2,H/2+px(20),px(175),px(38),TRUE);InvalidateRect(w,nullptr,TRUE);
     }
@@ -251,16 +337,17 @@ struct UI {
     void configureEditor(){
         SendMessageW(editor,EM_SETBKGNDCOLOR,0,EDIT);auto c=formatting();SendMessageW(editor,EM_SETCHARFORMAT,SCF_DEFAULT,(LPARAM)&c);
     }
+    void applyStyles(bool fonts){bool was=loading;loading=true;try{styleParagraphs(editor,{bodyFace,bodyPt},{codeFace,codePt},fonts);}catch(...){loading=was;throw;}loading=was;InvalidateRect(editor,nullptr,FALSE);}
     void capture(){
         if(locked||!editDirty||current>=b.pages.size())return;
-        auto r=rtfOut(editor);auto t=editorText(editor);auto utf=narrow(t);clearSecret(t);
+        applyStyles(false);auto r=rtfOut(editor);auto t=editorText(editor);auto utf=narrow(t);clearSecret(t);
         auto& p=b.pages[current];clearSecret(p.rtf);clearSecret(p.text);p.rtf=std::move(r);p.text=std::move(utf);editDirty=false;
     }
     void loadPage(size_t i){
         if(i>=b.pages.size())return;bool old=loading;loading=true;
         try{
             SendMessageW(editor,WM_SETREDRAW,FALSE,0);SetWindowTextW(editor,L"");configureEditor();
-            auto& p=b.pages[i];if(p.rtf.empty()){auto t=wide(p.text);SetWindowTextW(editor,t.c_str());clearSecret(t);}else rtfIn(editor,p.rtf);
+            auto& p=b.pages[i];if(p.rtf.empty()){auto t=wide(p.text);SetWindowTextW(editor,t.c_str());clearSecret(t);}else rtfIn(editor,p.rtf);applyStyles(true);
             SendMessageW(editor,EM_SETSEL,0,0);SendMessageW(editor,EM_SCROLLCARET,0,0);SendMessageW(editor,EM_EMPTYUNDOBUFFER,0,0);
             current=uint32_t(i);b.selected=current;editDirty=false;
             SendMessageW(editor,WM_SETREDRAW,TRUE,0);InvalidateRect(editor,nullptr,TRUE);loading=old;InvalidateRect(w,nullptr,FALSE);
@@ -278,13 +365,13 @@ struct UI {
         SendMessageW(tree,WM_SETREDRAW,TRUE,0);InvalidateRect(tree,nullptr,TRUE);loading=old;loadPage(select);
     }
     void showLocked(bool l){
-        locked=l;ShowWindow(tree,l?SW_HIDE:SW_SHOW);ShowWindow(editor,l?SW_HIDE:SW_SHOW);ShowWindow(search,l?SW_HIDE:SW_SHOW);ShowWindow(unlock,l?SW_SHOW:SW_HIDE);
+        locked=l;ShowWindow(tree,l?SW_HIDE:SW_SHOW);ShowWindow(editor,l?SW_HIDE:SW_SHOW);ShowWindow(search,l?SW_HIDE:SW_SHOW);ShowWindow(nextSearch,l?SW_HIDE:SW_SHOW);ShowWindow(unlock,l?SW_SHOW:SW_HIDE);
         for(auto& bt:buttons)EnableWindow(bt.hwnd,!l||bt.id==FILE_MENU||bt.id==HELP_MENU);
         SetWindowTextW(w,L"dotPad 0.1.0");InvalidateRect(w,nullptr,TRUE);if(l)SetFocus(unlock);
     }
     void adopt(Book book,std::wstring p,CryptoKey k,Handle h,bool unsaved){
         loading=true;SetWindowTextW(editor,L"");SendMessageW(editor,EM_EMPTYUNDOBUFFER,0,0);TreeView_DeleteAllItems(tree);cleanBook();b=std::move(book);key=std::move(k);fileLock=std::move(h);path=std::move(p);knownVersion=false;loading=false;
-        showLocked(false);dirty=unsaved;editDirty=false;autoFailed=false;changed=GetTickCount64();status.clear();rebuild(b.selected);
+        showLocked(false);dirty=unsaved;editDirty=false;autoFailed=false;changed=GetTickCount64();status.clear();SetWindowTextW(search,L"");clearSecret(searchQuery);searchPage=SIZE_MAX;searchEnd=-1;rebuild(b.selected);
     }
     void newBook(){Book book;Page p;p.title=narrow(tr(L"Untitled",L"未命名"));book.pages.push_back(std::move(p));adopt(std::move(book),L"",CryptoKey{},Handle{},false);}
     bool saveTo(const std::wstring& dest,const CryptoKey& k,bool existing){
@@ -298,7 +385,7 @@ struct UI {
         auto h=lockFile(dest);saveTo(dest,k,false);fileLock=std::move(h);path=dest;dirty=false;autoFailed=false;setStatus(tr(L"Saved",L"已保存"));return true;
     }
     bool save(){
-        if(locked)return true;if(path.empty())return saveAsNew(key);
+        if(locked)return true;if(path.empty())return saveAsNew(key);if(!dirty&&!editDirty)return true;
         saveTo(path,key,true);dirty=false;autoFailed=false;setStatus(tr(L"Saved",L"已保存"));return true;
     }
     bool allowClose(){
@@ -337,7 +424,7 @@ struct UI {
     }
     void lock(){
         if(locked)return;if(!key.active){encrypt();return;}if((dirty||editDirty)&&!save())return;
-        loading=true;SetWindowTextW(editor,L"");SendMessageW(editor,EM_EMPTYUNDOBUFFER,0,0);TreeView_DeleteAllItems(tree);SetWindowTextW(search,L"");items.clear();cleanBook();key.reset();loading=false;dirty=editDirty=false;status.clear();showLocked(true);
+        loading=true;SetWindowTextW(editor,L"");SendMessageW(editor,EM_EMPTYUNDOBUFFER,0,0);TreeView_DeleteAllItems(tree);SetWindowTextW(search,L"");clearSecret(searchQuery);searchPage=SIZE_MAX;searchEnd=-1;items.clear();cleanBook();key.reset();loading=false;dirty=editDirty=false;status.clear();showLocked(true);
     }
     void exportPage(bool rich){
         if(locked)return;capture();if(key.active&&MessageBoxW(w,tr(L"Export creates an UNENCRYPTED file. Continue?",L"导出会生成未加密文件。继续吗？"),L"dotPad",MB_YESNO|MB_ICONWARNING)!=IDYES)return;
@@ -379,22 +466,38 @@ struct UI {
         clearSecret(text);CHARRANGE block{a,z};SendMessageW(editor,EM_EXSETSEL,0,(LPARAM)&block);
         CHARFORMAT2W old{};old.cbSize=sizeof old;SendMessageW(editor,EM_GETCHARFORMAT,SCF_SELECTION,(LPARAM)&old);
         bool already=(old.dwMask&CFM_BACKCOLOR)&&isCodeColor(old.crBackColor);auto c=formatting(!already);SendMessageW(editor,EM_SETCHARFORMAT,SCF_SELECTION,(LPARAM)&c);
-        SendMessageW(editor,EM_EXSETSEL,0,(LPARAM)&range);InvalidateRect(editor,nullptr,FALSE);editDirty=true;mark();SetFocus(editor);
+        SendMessageW(editor,EM_EXSETSEL,0,(LPARAM)&range);applyStyles(false);InvalidateRect(editor,nullptr,FALSE);editDirty=true;mark();SetFocus(editor);
     }
-    void chooseFont(bool codeMode){
-        LOGFONTW lf{};lf.lfHeight=-MulDiv(codeMode?codePt:bodyPt,int(dpi),72);wcsncpy_s(lf.lfFaceName,LF_FACESIZE,(codeMode?codeFace:bodyFace).c_str(),_TRUNCATE);
-        CHOOSEFONTW f{};f.lStructSize=sizeof f;f.hwndOwner=w;f.lpLogFont=&lf;f.Flags=CF_SCREENFONTS|CF_INITTOLOGFONTSTRUCT|CF_LIMITSIZE;f.nSizeMin=8;f.nSizeMax=36;
-        if(ChooseFontW(&f)){auto& face=codeMode?codeFace:bodyFace;auto& pt=codeMode?codePt:bodyPt;face=lf.lfFaceName;pt=f.iPointSize/10;writeConfig();
-            if(!locked){auto c=formatting(codeMode);c.dwMask=CFM_FACE|CFM_SIZE;CHARFORMAT2W currentFormat{};currentFormat.cbSize=sizeof currentFormat;SendMessageW(editor,EM_GETCHARFORMAT,SCF_SELECTION,(LPARAM)&currentFormat);bool selectedCode=(currentFormat.dwMask&CFM_BACKCOLOR)&&isCodeColor(currentFormat.crBackColor);if(codeMode==selectedCode){SendMessageW(editor,EM_SETCHARFORMAT,SCF_SELECTION,(LPARAM)&c);editDirty=true;mark();}if(!codeMode)SendMessageW(editor,EM_SETCHARFORMAT,SCF_DEFAULT,(LPARAM)&c);}setStatus(tr(L"Font updated for selection and future formatting",L"字体已应用于选区及后续格式"));}
+    void fontSettings(){
+        std::array<FontSpec,5> choices{menuSpec,toolbarSpec,treeSpec,FontSpec{bodyFace,bodyPt},FontSpec{codeFace,codePt}};
+        if(!editFonts(choices))return;
+        menuSpec=choices[0];toolbarSpec=choices[1];treeSpec=choices[2];bodyFace=choices[3].face;bodyPt=choices[3].pt;codeFace=choices[4].face;codePt=choices[4].pt;
+        fonts();RECT currentRect{};GetWindowRect(w,&currentRect);if(currentRect.right-currentRect.left<minWidth()&&!IsZoomed(w))SetWindowPos(w,nullptr,0,0,minWidth(),currentRect.bottom-currentRect.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);layout();if(!locked){applyStyles(true);auto c=formatting();c.dwMask=CFM_FACE|CFM_SIZE;SendMessageW(editor,EM_SETCHARFORMAT,SCF_DEFAULT,(LPARAM)&c);}writeConfig();InvalidateRect(w,nullptr,TRUE);setStatus(tr(L"Font settings applied",L"字体设置已应用"));
     }
+    std::wstring folded(std::wstring text){if(!text.empty())CharLowerBuffW(text.data(),DWORD(text.size()));return text;}
+    std::wstring pageTextForSearch(size_t j){
+        if(j==current)return editorText(editor,false);
+        auto text=wide(b.pages[j].text);std::wstring out;out.reserve(text.size());
+        for(size_t i=0;i<text.size();++i){if(text[i]==L'\r'){out+=L'\r';if(i+1<text.size()&&text[i+1]==L'\n')++i;}else out+=text[i]==L'\n'?L'\r':text[i];}
+        clearSecret(text);return out;
+    }
+    void searchChanged(){clearSecret(searchQuery);searchPage=SIZE_MAX;searchEnd=-1;if(editor)InvalidateRect(editor,nullptr,TRUE);if(tree)InvalidateRect(tree,nullptr,TRUE);}
     void find(){
-        capture();auto q=windowText(search);if(q.empty())return;CharLowerBuffW(q.data(),DWORD(q.size()));size_t n=b.pages.size();
-        for(size_t i=1;i<=n;i++){size_t j=(current+i)%n;auto t=wide(b.pages[j].title+"\n"+b.pages[j].text);CharLowerBuffW(t.data(),DWORD(t.size()));bool match=t.find(q)!=std::wstring::npos;clearSecret(t);if(match){TreeView_SelectItem(tree,items[j]);TreeView_EnsureVisible(tree,items[j]);setStatus(tr(L"Match found; Enter for next",L"找到匹配项；回车继续"));return;}}
-        setStatus(tr(L"No matching page",L"没有匹配的页面"));
+        if(locked)return;capture();auto q=folded(windowText(search));if(q.empty())return;
+        bool same=searchQuery==q&&searchPage==current;size_t n=b.pages.size(),origin=current;LONG start=same?searchEnd:-1;
+        clearSecret(searchQuery);searchQuery=q;
+        for(size_t step=0;step<=n;++step){
+            size_t j=(origin+step)%n;LONG cp=step==0?start:-1;
+            if(cp<0){auto title=folded(wide(b.pages[j].title));bool match=title.find(q)!=std::wstring::npos;clearSecret(title);
+                if(match){TreeView_SelectItem(tree,items[j]);TreeView_EnsureVisible(tree,items[j]);searchPage=j;searchEnd=0;SetFocus(tree);setStatus(tr(L"Title match · F3 next",L"标题匹配 · F3 下一项"));clearSecret(q);return;}}
+            auto text=folded(pageTextForSearch(j));auto at=text.find(q,size_t(std::max(0L,cp)));clearSecret(text);
+            if(at!=std::wstring::npos){TreeView_SelectItem(tree,items[j]);TreeView_EnsureVisible(tree,items[j]);CHARRANGE hit{LONG(at),LONG(at+q.size())};SendMessageW(editor,EM_EXSETSEL,0,(LPARAM)&hit);SendMessageW(editor,EM_SCROLLCARET,0,0);SetFocus(editor);searchPage=j;searchEnd=hit.cpMax;setStatus(tr(L"Match · F3 next",L"找到匹配 · F3 下一项"));clearSecret(q);return;}
+        }
+        searchPage=SIZE_MAX;searchEnd=-1;clearSecret(q);setStatus(tr(L"No match",L"没有匹配项"));
     }
     void timer(){
         if(locked||!IsWindowEnabled(w)||GetCapture()!=nullptr)return;auto now=GetTickCount64();
-        if(dirty&&!path.empty()&&!autoFailed&&now-changed>=2000){try{save();}catch(const std::exception&){autoFailed=true;setStatus(tr(L"Auto-save failed — Ctrl+S to retry",L"自动保存失败 — Ctrl+S 重试"));}}
+        if(dirty&&!path.empty()&&!autoFailed&&now-changed>=2000){try{save();}catch(const std::exception& e){autoFailed=true;setStatus(tr(L"Auto-save failed: ",L"自动保存失败：")+wide(e.what()));}}
         if(key.active&&now-lastInput>=300000&&!autoFailed){try{lock();}catch(const std::exception&){autoFailed=true;setStatus(tr(L"Lock postponed: save failed",L"保存失败，暂缓锁定"));}}
     }
     void drop(int x,int y){
@@ -411,7 +514,7 @@ struct UI {
         case FILE_MENU: append(NEW_BOOK,L"New notebook",L"新建笔记");append(OPEN_BOOK,L"Open…\tCtrl+O",L"打开…\tCtrl+O");if(!locked){append(SAVE_BOOK,L"Save\tCtrl+S",L"保存\tCtrl+S");append(SAVE_AS,L"Save as…",L"另存为…");sep();append(IMPORT_MEM,L"Import MemPad…",L"导入 MemPad…");append(EXPORT_TEXT,L"Export page as TXT…",L"导出当前页 TXT…");append(EXPORT_RTF,L"Export page as RTF…",L"导出当前页 RTF…");sep();append(ENCRYPT_BOOK,L"Encrypt / change password…",L"加密 / 更换密码…");append(LOCK_BOOK,L"Lock",L"锁定");}else append(UNLOCK_BOOK,L"Unlock",L"解锁");sep();append(EXIT_APP,L"Exit",L"退出");break;
         case EDIT_MENU:append(UNDO_TEXT,L"Undo",L"撤销");append(REDO_TEXT,L"Redo",L"重做");sep();append(CUT_TEXT,L"Cut",L"剪切");append(COPY_TEXT,L"Copy",L"复制");append(PASTE_TEXT,L"Paste plain text",L"粘贴纯文本");sep();append(BOLD_TEXT,L"Bold\tCtrl+B",L"加粗\tCtrl+B");append(ITALIC_TEXT,L"Italic\tCtrl+I",L"斜体\tCtrl+I");append(UNDERLINE_TEXT,L"Underline\tCtrl+U",L"下划线\tCtrl+U");append(CODE_TEXT,L"Code block\tCtrl+K",L"代码块\tCtrl+K");append(SEARCH_TEXT,L"Find notes\tCtrl+F",L"搜索笔记\tCtrl+F");break;
         case PAGE_MENU:append(NEW_NODE,L"New sibling\tCtrl+N",L"新建同级页\tCtrl+N");append(NEW_CHILD,L"New child\tCtrl+Shift+N",L"新建子页\tCtrl+Shift+N");append(RENAME_NODE,L"Rename",L"重命名");append(DELETE_NODE,L"Delete subtree",L"删除子树");sep();append(MOVE_UP,L"Move up",L"上移");append(MOVE_DOWN,L"Move down",L"下移");append(INDENT_NODE,L"Indent",L"降级");append(OUTDENT_NODE,L"Outdent",L"升级");sep();append(EXPAND_ALL,L"Expand all",L"全部展开");append(COLLAPSE_ALL,L"Collapse all",L"全部折叠");break;
-        case SETTINGS_MENU:append(BODY_FONT,L"Body font…",L"正文字体…");append(CODE_FONT,L"Code font…",L"代码字体…");sep();append(LANGUAGE,L"中文 / English",L"English / 中文");break;
+        case SETTINGS_MENU:append(FONT_SETTINGS,L"Font settings…",L"字体设置…");sep();append(LANGUAGE,L"中文 / English",L"English / 中文");break;
         default:append(ABOUT_APP,L"About dotPad",L"关于 dotPad");break;}
         RECT r{};auto button=GetDlgItem(w,id);GetWindowRect(button,&r);UINT cmd=TrackPopupMenu(m,TPM_RETURNCMD|TPM_NONOTIFY|TPM_LEFTALIGN|TPM_TOPALIGN,r.left,r.bottom,0,w,nullptr);DestroyMenu(m);if(cmd)SendMessageW(w,WM_COMMAND,cmd,0);
     }
@@ -428,12 +531,12 @@ struct UI {
         case EXPAND_ALL:case COLLAPSE_ALL:for(auto h:items)TreeView_Expand(tree,h,id==EXPAND_ALL?TVE_EXPAND:TVE_COLLAPSE);break;
         case BOLD_TEXT:case ITALIC_TEXT:case UNDERLINE_TEXT:formatToggle(id);break;case CODE_TEXT:code();break;
         case UNDO_TEXT:SendMessageW(editor,EM_UNDO,0,0);break;case REDO_TEXT:SendMessageW(editor,EM_REDO,0,0);break;case CUT_TEXT:SendMessageW(editor,WM_CUT,0,0);break;case COPY_TEXT:SendMessageW(editor,WM_COPY,0,0);break;case PASTE_TEXT:SendMessageW(editor,WM_PASTE,0,0);break;
-        case SEARCH_TEXT:SetFocus(search);SendMessageW(search,EM_SETSEL,0,-1);break;case NEXT_SEARCH:find();break;case BODY_FONT:chooseFont(false);break;case CODE_FONT:chooseFont(true);break;case LANGUAGE:chinese=!chinese;labels();writeConfig();break;
+        case SEARCH_TEXT:SetFocus(search);SendMessageW(search,EM_SETSEL,0,-1);break;case NEXT_SEARCH:find();break;case FONT_SETTINGS:fontSettings();break;case LANGUAGE:chinese=!chinese;labels();writeConfig();break;
         }
     }
     LRESULT notify(NMHDR* h){
         if(h->hwndFrom==tree){
-            if(h->code==NM_CUSTOMDRAW){auto* d=(NMTVCUSTOMDRAW*)h;if(d->nmcd.dwDrawStage==CDDS_PREPAINT)return CDRF_NOTIFYITEMDRAW;if(d->nmcd.dwDrawStage==CDDS_ITEMPREPAINT){d->clrText=FG;d->clrTextBk=(d->nmcd.uItemState&CDIS_SELECTED)?SELECTED:PANEL;return CDRF_NEWFONT;}return CDRF_DODEFAULT;}
+            if(h->code==NM_CUSTOMDRAW){auto* d=(NMTVCUSTOMDRAW*)h;if(d->nmcd.dwDrawStage==CDDS_PREPAINT)return CDRF_NOTIFYITEMDRAW;if(d->nmcd.dwDrawStage==CDDS_ITEMPREPAINT){d->clrText=FG;auto q=folded(windowText(search));if(!q.empty()&&size_t(d->nmcd.lItemlParam)<b.pages.size()){auto title=folded(wide(b.pages[size_t(d->nmcd.lItemlParam)].title));if(title.find(q)!=std::wstring::npos)d->clrText=RGB(246,203,92);clearSecret(title);}clearSecret(q);d->clrTextBk=(d->nmcd.uItemState&CDIS_SELECTED)?SELECTED:PANEL;return CDRF_NEWFONT;}return CDRF_DODEFAULT;}
             if(loading||locked)return 0;
             if(h->code==TVN_SELCHANGINGW){capture();return FALSE;}
             if(h->code==TVN_SELCHANGEDW){auto* n=(NMTREEVIEWW*)h;if(n->itemNew.hItem){loadPage(size_t(n->itemNew.lParam));mark();}return 0;}
@@ -445,12 +548,12 @@ struct UI {
         if(h->hwndFrom==editor&&h->code==EN_LINK&&!locked){auto* x=(ENLINK*)h;if(x->msg==WM_LBUTTONUP&&(GetKeyState(VK_CONTROL)&0x8000)){auto t=editorText(editor,false);if(x->chrg.cpMin>=0&&x->chrg.cpMax>=x->chrg.cpMin&&size_t(x->chrg.cpMax)<=t.size()){auto link=t.substr(x->chrg.cpMin,x->chrg.cpMax-x->chrg.cpMin);if(link.starts_with(L"https://")||link.starts_with(L"http://"))ShellExecuteW(w,L"open",link.c_str(),nullptr,nullptr,SW_SHOWNORMAL);}clearSecret(t);}return 0;}
         return 0;
     }
-    void measureMenu(MEASUREITEMSTRUCT* m){auto* t=reinterpret_cast<std::wstring*>(m->itemData);m->itemWidth=px(260);m->itemHeight=px(t&&t->empty()?7:25);}
+    void measureMenu(MEASUREITEMSTRUCT* m){auto* t=reinterpret_cast<std::wstring*>(m->itemData);m->itemWidth=px(260*std::max(9,menuSpec.pt)/9);m->itemHeight=px(t&&t->empty()?7:std::max(25,menuSpec.pt*2+6));}
     void drawMenu(DRAWITEMSTRUCT* d){
         auto* t=reinterpret_cast<std::wstring*>(d->itemData);if(!t)return;RECT r=d->rcItem;
         fill(d->hDC,r,(d->itemState&ODS_SELECTED)?SELECTED:PANEL);if(t->empty()){line(d->hDC,r.left+px(8),(r.top+r.bottom)/2,r.right-r.left-px(16),1);return;}
         auto tab=t->find(L'\t');auto main=t->substr(0,tab);RECT text=r;text.left+=px(12);text.right-=px(12);
-        paintText(d->hDC,main,text,FG,toolbarFont);if(tab!=std::wstring::npos)paintText(d->hDC,t->substr(tab+1),text,MUTED,smallFont,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
+        paintText(d->hDC,main,text,FG,menuFont);if(tab!=std::wstring::npos)paintText(d->hDC,t->substr(tab+1),text,MUTED,smallFont,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
     }
     void drawButton(DRAWITEMSTRUCT* d){
         RECT r=d->rcItem;UINT id=d->CtlID;bool down=d->itemState&ODS_SELECTED,disabled=d->itemState&ODS_DISABLED;
@@ -458,22 +561,22 @@ struct UI {
         bool active=false;if(!locked&&id>=BOLD_TEXT&&id<=CODE_TEXT){CHARFORMAT2W c{};c.cbSize=sizeof c;SendMessageW(editor,EM_GETCHARFORMAT,SCF_SELECTION,(LPARAM)&c);DWORD f=id==BOLD_TEXT?CFM_BOLD:id==ITALIC_TEXT?CFM_ITALIC:CFM_UNDERLINE;DWORD e=id==BOLD_TEXT?CFE_BOLD:id==ITALIC_TEXT?CFE_ITALIC:CFE_UNDERLINE;active=id==CODE_TEXT?((c.dwMask&CFM_BACKCOLOR)&&isCodeColor(c.crBackColor)):((c.dwMask&f)&&(c.dwEffects&e));}
         fill(d->hDC,r,(down||active)?SELECTED:hot?INPUT_BG:(id==UNLOCK_BOOK?SELECTED:PANEL));
         if((d->itemState&ODS_FOCUS)&&!disabled){RECT q=r;InflateRect(&q,-2,-2);DrawFocusRect(d->hDC,&q);}
-        auto s=windowText(d->hwndItem);HFONT f=toolbarFont;
+        auto s=windowText(d->hwndItem);HFONT f=id>=FILE_MENU&&id<=HELP_MENU?menuFont:toolbarFont;
         int saved=0;if(id==BOLD_TEXT||id==ITALIC_TEXT||id==UNDERLINE_TEXT){LOGFONTW lf{};GetObjectW(toolbarFont,sizeof lf,&lf);lf.lfWeight=id==BOLD_TEXT?FW_BOLD:FW_NORMAL;lf.lfItalic=id==ITALIC_TEXT;lf.lfUnderline=id==UNDERLINE_TEXT;f=CreateFontIndirectW(&lf);saved=1;}
         paintText(d->hDC,s,r,disabled?MUTED:(id==CODE_TEXT?ACCENT:FG),f,DT_CENTER|DT_SINGLELINE|DT_VCENTER);if(saved)DeleteObject(f);
     }
     void paint(HDC d){
         RECT r;GetClientRect(w,&r);int W=r.right,H=r.bottom,s=splitPixel();
-        fill(d,r,BG);fill(d,{0,0,W,px(79)},PANEL);line(d,0,px(34),W,1);line(d,0,px(79),W,1);fill(d,{0,px(80),s,H-px(28)},PANEL);
-        line(d,s,px(80),1,std::max(0,H-px(108)));line(d,px(12),px(121),std::max(1,s-px(24)),1);
+        fill(d,r,BG);fill(d,{0,0,W,px(79+headerExtra())},PANEL);line(d,0,px(34+menuExtra()),W,1);line(d,0,px(79+headerExtra()),W,1);fill(d,{0,px(80+headerExtra()),s,H-px(28)},PANEL);
+        line(d,s,px(80+headerExtra()),1,std::max(0,H-px(108+headerExtra())));line(d,px(12),px(110+headerExtra()),std::max(1,s-px(24)),1);if(!locked)paintText(d,tr(L"Pages",L"目录"),{px(12),px(83+headerExtra()),s-px(12),px(109+headerExtra())},MUTED,smallFont);
         if(locked){
             auto a=RECT{0,H/2-px(70),W,H/2-px(25)};paintText(d,tr(L"Notebook locked",L"笔记已锁定"),a,FG,titleFont,DT_CENTER|DT_SINGLELINE|DT_VCENTER);
         }else if(current<b.pages.size()){
             std::wstring crumbs;for(size_t i=current;i<b.pages.size();i=parent(b,i)){auto name=wide(b.pages[i].title);crumbs=name+(crumbs.empty()?L"":L"  /  "+crumbs);}
-            paintText(d,crumbs,{s+px(22),px(94),W-px(18),px(117)},MUTED,smallFont);
-            paintText(d,wide(b.pages[current].title),{s+px(22),px(121),W-px(18),px(155)},FG,titleFont);
-            line(d,s+px(22),px(158),std::max(1,W-s-px(40)),1);
-            fill(d,{s+px(16),px(164),W-px(16),H-px(32)},EDIT);
+            paintText(d,crumbs,{s+px(22),px(121+headerExtra()),W-px(18),px(143+headerExtra())},MUTED,smallFont);
+            paintText(d,wide(b.pages[current].title),{s+px(22),px(148+headerExtra()),W-px(18),px(182+headerExtra())},FG,titleFont);
+            line(d,s+px(22),px(185+headerExtra()),std::max(1,W-s-px(40)),1);
+            fill(d,{s+px(16),px(191+headerExtra()),W-px(16),H-px(32)},EDIT);
             
         }
         fill(d,{0,H-px(28),W,H},PANEL);line(d,0,H-px(28),W,1);
@@ -492,13 +595,13 @@ LRESULT CALLBACK wndProc(HWND w,UINT m,WPARAM a,LPARAM l){
         case WM_CREATE:mainWindow=w;ui->w=w;ui->make();return 0;
         case WM_SIZE:if(ui&&ui->tree)ui->layout();return 0;
         case WM_DPICHANGED:{ui->dpi=HIWORD(a);ui->fonts();RECT* r=(RECT*)l;SetWindowPos(w,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);ui->layout();return 0;}
-        case WM_GETMINMAXINFO:{auto* mmi=(MINMAXINFO*)l;mmi->ptMinTrackSize={ui?ui->px(680):680,ui?ui->px(430):430};return 0;}
+        case WM_GETMINMAXINFO:{auto* mmi=(MINMAXINFO*)l;mmi->ptMinTrackSize={ui?ui->minWidth():680,ui?ui->px(430+ui->headerExtra()):430};return 0;}
         case WM_PAINT:{PAINTSTRUCT p;HDC d=BeginPaint(w,&p);ui->paint(d);EndPaint(w,&p);return 0;}
         case WM_ERASEBKGND:return 1;
         case WM_MEASUREITEM:if(((MEASUREITEMSTRUCT*)l)->CtlType==ODT_MENU){ui->measureMenu((MEASUREITEMSTRUCT*)l);return TRUE;}break;
         case WM_DRAWITEM:if(((DRAWITEMSTRUCT*)l)->CtlType==ODT_MENU)ui->drawMenu((DRAWITEMSTRUCT*)l);else ui->drawButton((DRAWITEMSTRUCT*)l);return TRUE;
         case WM_CTLCOLOREDIT:SetTextColor((HDC)a,FG);SetBkColor((HDC)a,INPUT_BG);return (LRESULT)inputBrush;
-        case WM_COMMAND:if(LOWORD(a)==ID_EDITOR&&HIWORD(a)==EN_CHANGE&&!ui->loading){ui->editDirty=true;ui->mark();return 0;}if(LOWORD(a)!=ID_EDITOR&&LOWORD(a)!=ID_SEARCH)ui->command(LOWORD(a));return 0;
+        case WM_COMMAND:if(LOWORD(a)==ID_SEARCH&&HIWORD(a)==EN_CHANGE){ui->searchChanged();return 0;}if(LOWORD(a)==ID_EDITOR&&HIWORD(a)==EN_CHANGE&&!ui->loading){ui->editDirty=true;ui->searchPage=SIZE_MAX;ui->mark();return 0;}if(LOWORD(a)!=ID_EDITOR&&LOWORD(a)!=ID_SEARCH)ui->command(LOWORD(a));return 0;
         case WM_NOTIFY:return ui->notify((NMHDR*)l);
         case WM_TIMER:ui->timer();return 0;
         case WM_DROPFILES:{HDROP drop=(HDROP)a;UINT n=DragQueryFileW(drop,0,nullptr,0);std::wstring p(size_t(n)+1,L'\0');DragQueryFileW(drop,0,p.data(),n+1);DragFinish(drop);p.resize(n);if(!p.empty()&&ui->allowClose())ui->openAny(p);return 0;}
@@ -519,7 +622,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show){
     HMODULE rich=LoadLibraryW(L"Msftedit.dll");if(!rich){MessageBoxW(nullptr,L"Msftedit.dll is required.",L"dotPad",MB_ICONERROR);return 1;}
     bgBrush=CreateSolidBrush(BG);panelBrush=CreateSolidBrush(PANEL);inputBrush=CreateSolidBrush(INPUT_BG);editBrush=CreateSolidBrush(EDIT);ui=std::make_unique<UI>();ui->config();
     WNDCLASSEXW wc{sizeof(wc)};wc.hInstance=inst;wc.lpfnWndProc=wndProc;wc.lpszClassName=L"dotPadMain";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hbrBackground=bgBrush;wc.hIcon=LoadIconW(inst,MAKEINTRESOURCEW(1));RegisterClassExW(&wc);
-    wc.lpfnWndProc=promptProc;wc.lpszClassName=L"dotPadPrompt";RegisterClassExW(&wc);
+    wc.lpfnWndProc=promptProc;wc.lpszClassName=L"dotPadPrompt";RegisterClassExW(&wc);wc.lpfnWndProc=fontsProc;wc.lpszClassName=L"dotPadFonts";RegisterClassExW(&wc);
     auto readInt=[&](LPCWSTR k,int d){return int(GetPrivateProfileIntW(L"UI",k,d,ui->ini.c_str()));};
     int x=readInt(L"X",CW_USEDEFAULT),y=readInt(L"Y",CW_USEDEFAULT),width=std::clamp(readInt(L"Width",950),680,6000),height=std::clamp(readInt(L"Height",620),430,4000);
     if(x!=CW_USEDEFAULT){RECT proposed{x,y,x+width,y+height};if(!MonitorFromRect(&proposed,MONITOR_DEFAULTTONULL)){x=CW_USEDEFAULT;y=CW_USEDEFAULT;}}
@@ -528,6 +631,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show){
     int argc=0;LPWSTR* argv=CommandLineToArgvW(GetCommandLineW(),&argc);if(argv&&argc>1){try{ui->openAny(argv[1]);}catch(const std::exception& e){ui->error(e);}}if(!argv||argc<=1){wchar_t last[32768]{};GetPrivateProfileStringW(L"UI",L"LastNotebook",L"",last,32768,ui->ini.c_str());if(*last&&GetFileAttributesW(last)!=INVALID_FILE_ATTRIBUTES){try{ui->openPath(last);}catch(const std::exception& e){ui->error(e);}}}if(argv)LocalFree(argv);
     MSG msg{};while(GetMessageW(&msg,nullptr,0,0)>0){
         if((msg.message>=WM_KEYFIRST&&msg.message<=WM_KEYLAST)||(msg.message>=WM_MOUSEFIRST&&msg.message<=WM_MOUSELAST))ui->lastInput=GetTickCount64();
+        if(msg.message==WM_KEYDOWN&&msg.wParam==VK_F3){SendMessageW(w,WM_COMMAND,NEXT_SEARCH,0);continue;}
         if(msg.message==WM_KEYDOWN&&GetKeyState(VK_CONTROL)<0){
             UINT cmd=0;switch(msg.wParam){case 'O':cmd=OPEN_BOOK;break;case 'S':cmd=SAVE_BOOK;break;case 'N':cmd=GetKeyState(VK_SHIFT)<0?NEW_CHILD:NEW_NODE;break;case 'B':cmd=BOLD_TEXT;break;case 'I':cmd=ITALIC_TEXT;break;case 'U':cmd=UNDERLINE_TEXT;break;case 'K':cmd=CODE_TEXT;break;case 'F':cmd=SEARCH_TEXT;break;case 'L':cmd=LOCK_BOOK;break;}
             if(cmd){SendMessageW(w,WM_COMMAND,cmd,0);continue;}
