@@ -11,6 +11,19 @@ int main(){
     assert(mixColor(RGB(10,20,30),RGB(20,40,60),300,300)==RGB(20,40,60));
     auto rich=LoadLibraryW(L"Msftedit.dll");assert(rich);
     HWND e=CreateWindowExW(0,MSFTEDIT_CLASS,L"",WS_POPUP|ES_MULTILINE,0,0,600,400,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);assert(e);
+    // Navigating the tree is not a content edit. Idle lock must never save dirty content.
+    UI preview;preview.w=e;preview.dirty=true;
+    assert(!preview.hasUnsavedContent());
+    preview.path=L"dotPad-nonexistent-for-manual-save-test.dpad";
+    preview.contentDirty=true;preview.status=L"pending";
+    preview.timer();
+    assert(preview.hasUnsavedContent()&&preview.dirty&&preview.status==L"pending");
+    preview.key.active=true;preview.lock(true);
+    assert(preview.idleLockDeferred&&!preview.locked&&preview.key.active&&preview.hasUnsavedContent());
+    preview.contentDirty=false;preview.editDirty=true;
+    assert(preview.hasUnsavedContent());preview.lock(true);
+    assert(!preview.locked&&preview.editDirty);
+    preview.editDirty=false;assert(!preview.hasUnsavedContent());
     SetWindowTextW(e,L"abc\r\ncode one\r\ncode two\r\nend");
     auto content=editorText(e,false);auto at=content.find(L"code one"),last=content.find(L"code two")+8;assert(at!=std::wstring::npos&&last<=content.size());
     CHARRANGE selection{LONG(at),LONG(last)};SendMessageW(e,EM_EXSETSEL,0,(LPARAM)&selection);

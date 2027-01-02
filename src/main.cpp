@@ -279,8 +279,8 @@ COLORREF mixColor(COLORREF from,COLORREF to,ULONGLONG elapsed,ULONGLONG duration
 struct Button {HWND hwnd=nullptr;UINT id;const wchar_t* en;const wchar_t* zh;int width;int row;};
 struct UI {
     HWND w=nullptr,tree=nullptr,editor=nullptr,search=nullptr,unlock=nullptr,nextSearch=nullptr;UINT dpi=96;HFONT uiFont=nullptr,titleFont=nullptr,smallFont=nullptr,toolbarFont=nullptr,menuFont=nullptr,treeFont=nullptr;
-    Book b;CryptoKey key;Handle fileLock;std::array<uint8_t,32> expectedHash{};bool knownVersion=false;std::wstring path,ini;bool locked=false,dirty=false,contentDirty=false,editDirty=false,loading=false,splitDrag=false,treeDrag=false,autoFailed=false;size_t dragFrom=0;
-    uint32_t current=0;int split=235;ULONGLONG changed=0,lastInput=0,savedAt=0;UINT openMenu=0,pendingMenu=0;POINT menuPoint{};static inline UI* menuOwner=nullptr;std::wstring status,bodyFace=L"Segoe UI",codeFace=L"Consolas";int bodyPt=12,codePt=11;FontSpec menuSpec{L"Segoe UI",9},toolbarSpec{L"Segoe UI",9},treeSpec{L"Segoe UI",10};std::wstring searchQuery;LONG searchEnd=-1;size_t searchPage=SIZE_MAX;
+    Book b;CryptoKey key;Handle fileLock;std::array<uint8_t,32> expectedHash{};bool knownVersion=false;std::wstring path,ini;bool locked=false,dirty=false,contentDirty=false,editDirty=false,loading=false,splitDrag=false,treeDrag=false,idleLockDeferred=false;size_t dragFrom=0;
+    uint32_t current=0;int split=235;ULONGLONG lastInput=0,savedAt=0;UINT openMenu=0,pendingMenu=0;POINT menuPoint{};static inline UI* menuOwner=nullptr;std::wstring status,bodyFace=L"Segoe UI",codeFace=L"Consolas";int bodyPt=12,codePt=11;FontSpec menuSpec{L"Segoe UI",9},toolbarSpec{L"Segoe UI",9},treeSpec{L"Segoe UI",10};std::wstring searchQuery;LONG searchEnd=-1;size_t searchPage=SIZE_MAX;
     std::vector<HTREEITEM> items;
     std::vector<Button> buttons{
         {nullptr,FILE_MENU,L"File",L"文件",54,0},{nullptr,EDIT_MENU,L"Edit",L"编辑",55,0},{nullptr,PAGE_MENU,L"Page",L"页面",57,0},{nullptr,SETTINGS_MENU,L"Settings",L"设置",72,0},{nullptr,HELP_MENU,L"Help",L"帮助",54,0},
@@ -296,11 +296,12 @@ struct UI {
     void setStatus(std::wstring s){status=std::move(s);InvalidateRect(w,nullptr,FALSE);}
     void redrawSave(){if(auto button=GetDlgItem(w,SAVE_BOOK))InvalidateRect(button,nullptr,FALSE);}
     void resetSavePulse(){savedAt=0;if(w)KillTimer(w,2);redrawSave();}
-    void mark(bool content=true){if(loading||locked)return;dirty=true;changed=GetTickCount64();autoFailed=false;
+    void mark(bool content=true){if(loading||locked)return;dirty=true;
         if(content){contentDirty=true;resetSavePulse();status=tr(L"Unsaved changes",L"有未保存的修改");}
         InvalidateRect(w,nullptr,FALSE);redrawSave();
     }
-    void savedFeedback(){contentDirty=false;savedAt=GetTickCount64();setStatus(tr(L"Saved",L"已保存"));redrawSave();SetTimer(w,2,40,nullptr);}
+    bool hasUnsavedContent()const{return contentDirty||editDirty;}
+    void savedFeedback(){contentDirty=false;idleLockDeferred=false;savedAt=GetTickCount64();setStatus(tr(L"Saved",L"已保存"));redrawSave();SetTimer(w,2,40,nullptr);}
     void animateSave(){if(!savedAt||GetTickCount64()-savedAt>=900){resetSavePulse();return;}redrawSave();}
 
     void cleanBook(){for(auto& p:b.pages){clearSecret(p.title);clearSecret(p.text);clearSecret(p.rtf);clearSecret(p.legacyMeta);}clearSecret(b.quickPath);b.pages.clear();b.selected=0;}
@@ -390,7 +391,7 @@ struct UI {
     }
     void adopt(Book book,std::wstring p,CryptoKey k,Handle h,bool unsaved){
         loading=true;SetWindowTextW(editor,L"");SendMessageW(editor,EM_EMPTYUNDOBUFFER,0,0);TreeView_DeleteAllItems(tree);cleanBook();b=std::move(book);key=std::move(k);fileLock=std::move(h);path=std::move(p);knownVersion=false;loading=false;
-        showLocked(false);dirty=contentDirty=unsaved;editDirty=false;resetSavePulse();autoFailed=false;changed=GetTickCount64();status.clear();SetWindowTextW(search,L"");clearSecret(searchQuery);searchPage=SIZE_MAX;searchEnd=-1;rebuild(b.selected);
+        showLocked(false);dirty=contentDirty=unsaved;editDirty=false;resetSavePulse();idleLockDeferred=false;status.clear();SetWindowTextW(search,L"");clearSecret(searchQuery);searchPage=SIZE_MAX;searchEnd=-1;rebuild(b.selected);
     }
     void newBook(){Book book;Page p;p.title=narrow(tr(L"Untitled",L"未命名"));book.pages.push_back(std::move(p));adopt(std::move(book),L"",CryptoKey{},Handle{},false);}
     bool saveTo(const std::wstring& dest,const CryptoKey& k,bool existing){
@@ -401,14 +402,14 @@ struct UI {
     bool saveAsNew(const CryptoKey& k,std::wstring suggestion=L"Notes.dpad"){
         auto dest=chooseFile(true,BookFilter,L"dpad",suggestion.c_str());if(dest.empty())return false;
         if(GetFileAttributesW(dest.c_str())!=INVALID_FILE_ATTRIBUTES){MessageBoxW(w,tr(L"Choose a new filename. Existing notebooks are never overwritten by Save As.",L"请选择新文件名。另存为不会覆盖已有笔记。"),L"dotPad",MB_ICONWARNING);return false;}
-        auto h=lockFile(dest);saveTo(dest,k,false);fileLock=std::move(h);path=dest;dirty=false;autoFailed=false;savedFeedback();return true;
+        auto h=lockFile(dest);saveTo(dest,k,false);fileLock=std::move(h);path=dest;dirty=false;savedFeedback();return true;
     }
     bool save(){
         if(locked)return true;if(path.empty())return saveAsNew(key);if(!dirty&&!editDirty){savedFeedback();return true;}
-        saveTo(path,key,true);dirty=false;autoFailed=false;savedFeedback();return true;
+        saveTo(path,key,true);dirty=false;savedFeedback();return true;
     }
     bool allowClose(){
-        if(locked||(!dirty&&!editDirty))return true;
+        if(locked||!hasUnsavedContent())return true;
         int choice=MessageBoxW(w,tr(L"Save changes to this notebook?",L"是否保存当前笔记的修改？"),L"dotPad",MB_YESNOCANCEL|MB_ICONQUESTION);
         if(choice==IDCANCEL)return false;if(choice==IDYES)return save();return true;
     }
@@ -441,9 +442,15 @@ struct UI {
         MessageBoxW(w,tr(L"Save an encrypted copy to a NEW file. The original and its backups are not removed.",L"请选择新文件保存加密副本。原笔记及其旧备份不会被删除。"),L"dotPad",MB_ICONINFORMATION);
         if(saveAsNew(k,L"Private.dpad")){key=std::move(k);InvalidateRect(w,nullptr,TRUE);}
     }
-    void lock(){
-        if(locked)return;if(!key.active){encrypt();return;}if((dirty||editDirty)&&!save())return;
-        loading=true;SetWindowTextW(editor,L"");SendMessageW(editor,EM_EMPTYUNDOBUFFER,0,0);TreeView_DeleteAllItems(tree);SetWindowTextW(search,L"");clearSecret(searchQuery);searchPage=SIZE_MAX;searchEnd=-1;items.clear();cleanBook();key.reset();loading=false;dirty=contentDirty=editDirty=false;resetSavePulse();status.clear();showLocked(true);
+    void lock(bool automatic=false){
+        if(locked)return;if(!key.active){if(!automatic)encrypt();return;}
+        if(automatic){
+            if(hasUnsavedContent()){
+                if(!idleLockDeferred){idleLockDeferred=true;setStatus(tr(L"Auto-lock paused: unsaved changes",L"有未保存的修改，暂缓自动锁定"));}
+                return;
+            }
+        }else if(!allowClose())return;
+        loading=true;SetWindowTextW(editor,L"");SendMessageW(editor,EM_EMPTYUNDOBUFFER,0,0);TreeView_DeleteAllItems(tree);SetWindowTextW(search,L"");clearSecret(searchQuery);searchPage=SIZE_MAX;searchEnd=-1;items.clear();cleanBook();key.reset();loading=false;dirty=contentDirty=editDirty=false;idleLockDeferred=false;resetSavePulse();status.clear();showLocked(true);
     }
     void exportPage(bool rich){
         if(locked)return;capture();if(key.active&&MessageBoxW(w,tr(L"Export creates an UNENCRYPTED file. Continue?",L"导出会生成未加密文件。继续吗？"),L"dotPad",MB_YESNO|MB_ICONWARNING)!=IDYES)return;
@@ -516,8 +523,8 @@ struct UI {
     }
     void timer(){
         if(locked||!IsWindowEnabled(w)||GetCapture()!=nullptr)return;auto now=GetTickCount64();
-        if(dirty&&!path.empty()&&!autoFailed&&now-changed>=2000){try{save();}catch(const std::exception& e){autoFailed=true;setStatus(tr(L"Auto-save failed: ",L"自动保存失败：")+wide(e.what()));}}
-        if(key.active&&now-lastInput>=300000&&!autoFailed){try{lock();}catch(const std::exception&){autoFailed=true;setStatus(tr(L"Lock postponed: save failed",L"保存失败，暂缓锁定"));}}
+        // Idle locking never writes or discards changes without the user's consent.
+        if(key.active&&now-lastInput>=300000)lock(true);
     }
     void drop(int x,int y){
         if(!treeDrag)return;treeDrag=false;ReleaseCapture();POINT pt{x,y};MapWindowPoints(w,tree,&pt,1);TVHITTESTINFO hit{};hit.pt=pt;TreeView_HitTest(tree,&hit);TreeView_SelectDropTarget(tree,nullptr);

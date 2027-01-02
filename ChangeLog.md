@@ -1,5 +1,11 @@
 # ChangeLog / 更新记录
 
+## 0.1.0 Preview — explicit saves
+
+- No automatic document writes; page changes stay in memory until explicitly saved / 取消自动保存，切换页面只保留内存修改
+- Save, discard or cancel before closing, replacing or manually locking a modified notebook / 退出、切换笔记文件及手动锁定前确认保存
+- Idle lock deferred while content is unsaved; tree navigation alone does not trigger save prompts / 未保存时暂缓自动锁定，仅浏览目录不提示保存
+
 ## 0.1.0 Preview — menu and save feedback
 
 - Continuous native dropdown switching, no dotted focus outlines / 顶部菜单悬停连续切换、移除虚线焦点边框
