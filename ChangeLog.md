@@ -1,5 +1,10 @@
 # ChangeLog / 更新记录
 
+## 0.1.0 Preview — text color
+
+- Text color palette, custom color and default color / 文字颜色预设、自定义与恢复默认
+- Preserve explicit text colors across RTF reload and code-style changes / 保留已有文字颜色及代码样式切换时的颜色
+
 ## 0.1.0 Preview — unlock and font rendering
 
 - Three password attempts with friendly retry and final messages / 三次密码尝试、友好重试及失败提示

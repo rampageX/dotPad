@@ -36,6 +36,20 @@ int main(){
     assert(c.yHeight==280&&isCodeColor(c.crBackColor)&&(c.dwEffects&CFE_BOLD));assert(std::wstring(c.szFaceName)==L"Courier New");
     PARAFORMAT2 para{};para.cbSize=sizeof para;SendMessageW(e,EM_GETPARAFORMAT,0,(LPARAM)&para);assert(para.dySpaceBefore==60&&para.dySpaceAfter==0);
     CHARRANGE two{LONG(last-1),LONG(last)};SendMessageW(e,EM_EXSETSEL,0,(LPARAM)&two);para={};para.cbSize=sizeof para;SendMessageW(e,EM_GETPARAFORMAT,0,(LPARAM)&para);assert(para.dySpaceAfter==60&&para.dySpaceBefore==0);
+    // Foreground color survives font refresh, RTF storage/reload, and leaves other styles intact.
+    SendMessageW(e,EM_EXSETSEL,0,(LPARAM)&one);
+    auto color=textColorOption(COLOR_RED)->rgb;assert(setTextColor(e,color));
+    styleParagraphs(e,{L"Segoe UI",13},{L"Courier New",15},true);
+    auto rtf=rtfOut(e);SetWindowTextW(e,L"");rtfIn(e,rtf);
+    SendMessageW(e,EM_EXSETSEL,0,(LPARAM)&one);c={};c.cbSize=sizeof c;SendMessageW(e,EM_GETCHARFORMAT,SCF_SELECTION,(LPARAM)&c);
+    assert((c.dwMask&CFM_COLOR)&&c.crTextColor==color&&isCodeColor(c.crBackColor)&&(c.dwEffects&CFE_BOLD)&&c.yHeight==300);
+    // Code style changes do not wipe manually chosen foreground or bold.
+    preview.editor=e;preview.key.reset();preview.code();
+    SendMessageW(e,EM_EXSETSEL,0,(LPARAM)&one);c={};c.cbSize=sizeof c;SendMessageW(e,EM_GETCHARFORMAT,SCF_SELECTION,(LPARAM)&c);
+    assert(c.crTextColor==color&&(c.dwEffects&CFE_BOLD)&&!isCodeColor(c.crBackColor));
+    preview.code();SendMessageW(e,EM_EXSETSEL,0,(LPARAM)&one);c={};c.cbSize=sizeof c;SendMessageW(e,EM_GETCHARFORMAT,SCF_SELECTION,(LPARAM)&c);
+    assert(c.crTextColor==color&&(c.dwEffects&CFE_BOLD)&&isCodeColor(c.crBackColor));
+    assert(setTextColor(e,CODE_FG));c={};c.cbSize=sizeof c;SendMessageW(e,EM_GETCHARFORMAT,SCF_SELECTION,(LPARAM)&c);assert(c.crTextColor==CODE_FG);
     // Search does not require setting document character formatting.
     FINDTEXTEXW ft{};ft.chrg={0,-1};wchar_t query[]=L"CODE";ft.lpstrText=query;assert(SendMessageW(e,EM_FINDTEXTEXW,FR_DOWN,(LPARAM)&ft)==LONG(at));
     assert(editorText(e,false)==content);DestroyWindow(e);DeleteObject(gray);FreeLibrary(rich);std::cout<<"Native RichEdit style and search tests passed\n";

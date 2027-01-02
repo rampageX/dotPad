@@ -8,7 +8,7 @@ Lightweight portable hierarchical notebook for Windows 10/11 x64, using native W
 
 - Dark native workspace with adjustable tree/editor splitter, page title, breadcrumb, quick search and formatting toolbar.
 - Unicode hierarchy: new page/child, rename, delete subtree, move, indent, drag-to-reparent and expansion state.
-- Bold, italic, underline and paragraph-oriented code style, with independent body/code font settings. Font preferences apply when existing pages are opened, preserving bold/italic/underline.
+- Bold, italic, underline, text color (presets/custom/default) and paragraph-oriented code style, with independent body/code font settings. Font preferences apply when existing pages are opened, preserving bold/italic/underline.
 - Single-file .dpad storage; optional authenticated AES-256-GCM, PBKDF2-HMAC-SHA256 (600,000 iterations), random 128-bit salt and fresh random 96-bit nonce per save. Windows CNG only.
 - Manual save only (Ctrl+S or Save); switching pages keeps edits in memory. Closing, replacing or manually locking a modified notebook asks whether to save. Five-minute idle lock is deferred while content has unsaved changes. Atomic replacement, previous complete .bak, advisory sidecar lock and external-change hash check.
 - Read-only import of plaintext MemPad 3.x (.lst/.help), UTF-8 and selectable ANSI code pages. Preserves order, hierarchy, title, body and background metadata (not applied to dark palette).
@@ -40,7 +40,7 @@ Install Visual Studio 2022 with Desktop development with C++ and CMake, then run
 
 - 暗色原生界面、分隔条、目录树、页面标题、面包屑、搜索及格式工具栏；搜索匹配高亮、Enter/F3 循环定位。
 - Unicode 多级目录：新建同级/子页面、重命名、删除子树、上下移动、升降级、拖拽到目标节点下。
-- 加粗、斜体、下划线、段落式代码样式；正文与代码字体独立设置，已有页面也应用当前字体偏好，保留粗体、斜体和下划线。
+- 加粗、斜体、下划线、文字颜色（预设、自定义、恢复默认）、段落式代码样式；正文与代码字体独立设置，已有页面也应用当前字体偏好，保留粗体、斜体和下划线。
 - 单文件 AES-256-GCM 可选认证加密；PBKDF2-HMAC-SHA256（600,000 次），随机盐，每次保存使用全新随机 nonce。
 - 仅手动保存（Ctrl+S 或保存按钮）；切换页面保留内存中的修改。退出、切换笔记文件或手动锁定前确认是否保存。五分钟闲置锁定仅在没有未保存内容时执行。原子替换（短暂共享冲突有限重试）、上一个完整版本备份、外部文件变更检查及同程序写入锁。
 - 导入未加密 MemPad 3.x，保留层级、顺序、标题、正文、旧背景色元数据（暗色界面不应用原背景色）；UTF-8 和可选 ANSI 代码页。
