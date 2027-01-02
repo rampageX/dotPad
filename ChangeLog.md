@@ -1,5 +1,10 @@
 # ChangeLog / 更新记录
 
+## 0.1.0 Preview — unlock and font rendering
+
+- Three password attempts with friendly retry and final messages / 三次密码尝试、友好重试及失败提示
+- Optional grayscale antialiasing for the RichEdit host font; restart to apply / 可切换灰度抗锯齿，重启生效
+
 ## 0.1.0 Preview — explicit saves
 
 - No automatic document writes; page changes stay in memory until explicitly saved / 取消自动保存，切换页面只保留内存修改

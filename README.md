@@ -24,7 +24,7 @@ Install Visual Studio 2022 with Desktop development with C++ and CMake, then run
 - Encrypted MemPad files must first be decrypted and saved separately in the original application. The original is never modified.
 - Encrypt/change password creates a NEW encrypted file. Original plaintext and backups remain; handle those separately.
 - Encryption protects stored content, not a compromised PC, clipboard, screenshots, memory dumps or OS paging. Memory clearing is best effort. Filename and last-open path are not encrypted. External-change checks are not a merge/sync engine.
-- No password recovery. Keep known-good backups. Preview storage is not independently audited.
+- Up to three password attempts per open/unlock; authentication failure leaves the file unchanged. Grayscale antialiasing is a RichEdit host-font request (on by default, toggle in Settings and restart); the control may override it. No password recovery. Keep known-good backups. Preview storage is not independently audited.
 - Standard file/font dialogs and native scrollbars depend on Windows theme. Styling, IME, DPI, startup and editor behavior require interactive Windows acceptance.
 - Global search highlights visible matches; Enter/F3 advances through titles and individual body matches. Highlighting is not saved. No Markdown export, syntax highlighting, rich clipboard paste or multi-generation backup history in this preview.
 
@@ -49,6 +49,8 @@ Install Visual Studio 2022 with Desktop development with C++ and CMake, then run
 构建：安装 VS 2022 C++ 桌面开发和 CMake 后运行 build.cmd，产物位于 build/Release/dotPad.exe。也可通过 Windows CI 获取测试构建。
 
 ## 注意事项
+
+打开或解锁加密笔记时最多尝试三次密码；失败不修改原文件。设置中的灰度抗锯齿默认开启，切换后重启生效（RichEdit 可能覆盖渲染请求，实际效果需实机确认）。
 
 旧加密 .lst 需先用 MemPad 解密另存；dotPad 不写入旧数据。加密另存生成新文件，保留原有文件和备份，需自行妥善处理。加密保护文件内容而非操作系统内存、剪贴板、截图或受控电脑。文件名、最近打开路径未加密。暂未独立审计，尚需 Windows 实机验收。
 

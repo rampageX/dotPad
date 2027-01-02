@@ -24,6 +24,8 @@ int main(){
     assert(preview.hasUnsavedContent());preview.lock(true);
     assert(!preview.locked&&preview.editDirty);
     preview.editDirty=false;assert(!preview.hasUnsavedContent());
+    auto gray=font(96,12,L"Segoe UI",FW_NORMAL,ANTIALIASED_QUALITY);assert(gray);LOGFONTW lf{};assert(GetObjectW(gray,sizeof lf,&lf)&&lf.lfQuality==ANTIALIASED_QUALITY);
+    SendMessageW(e,WM_SETFONT,(WPARAM)gray,FALSE);
     SetWindowTextW(e,L"abc\r\ncode one\r\ncode two\r\nend");
     auto content=editorText(e,false);auto at=content.find(L"code one"),last=content.find(L"code two")+8;assert(at!=std::wstring::npos&&last<=content.size());
     CHARRANGE selection{LONG(at),LONG(last)};SendMessageW(e,EM_EXSETSEL,0,(LPARAM)&selection);
@@ -36,5 +38,5 @@ int main(){
     CHARRANGE two{LONG(last-1),LONG(last)};SendMessageW(e,EM_EXSETSEL,0,(LPARAM)&two);para={};para.cbSize=sizeof para;SendMessageW(e,EM_GETPARAFORMAT,0,(LPARAM)&para);assert(para.dySpaceAfter==60&&para.dySpaceBefore==0);
     // Search does not require setting document character formatting.
     FINDTEXTEXW ft{};ft.chrg={0,-1};wchar_t query[]=L"CODE";ft.lpstrText=query;assert(SendMessageW(e,EM_FINDTEXTEXW,FR_DOWN,(LPARAM)&ft)==LONG(at));
-    assert(editorText(e,false)==content);DestroyWindow(e);FreeLibrary(rich);std::cout<<"Native RichEdit style and search tests passed\n";
+    assert(editorText(e,false)==content);DestroyWindow(e);DeleteObject(gray);FreeLibrary(rich);std::cout<<"Native RichEdit style and search tests passed\n";
 }

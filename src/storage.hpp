@@ -8,6 +8,7 @@
 #include <cstring>
 #include <utility>
 #include <iterator>
+#include <optional>
 #include "model.hpp"
 
 namespace dp {
@@ -92,6 +93,10 @@ inline Bytes pack(const Book& b,const CryptoKey& k){
     }catch(...){clearSecret(plain);throw;}
     clearSecret(plain);return file;
 }
+// Authentication failure is intentionally indistinguishable from ciphertext tampering.
+struct AuthenticationError : std::runtime_error {
+    AuthenticationError():std::runtime_error("Encrypted notebook authentication failed"){}
+};
 inline Book unpack(const Bytes& file,const CryptoKey& k){
     auto h=parseHeader(file);Bytes plain(h.length);
     try{
@@ -100,13 +105,31 @@ inline Book unpack(const Bytes& file,const CryptoKey& k){
             Aes aes(k);BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO info;BCRYPT_INIT_AUTH_MODE_INFO(info);
             info.pbNonce=h.nonce.data();info.cbNonce=ULONG(h.nonce.size());info.pbAuthData=(PUCHAR)file.data();info.cbAuthData=ULONG(Header);
             info.pbTag=(PUCHAR)(file.data()+Header+h.length);info.cbTag=ULONG(Tag);ULONG got=0;
-            ok(BCryptDecrypt(aes.h,(PUCHAR)(file.data()+Header),h.length,&info,nullptr,0,plain.data(),h.length,&got,0),"Wrong password or damaged encrypted file");require(got==h.length,"Invalid decrypted length");
+            auto rc=BCryptDecrypt(aes.h,(PUCHAR)(file.data()+Header),h.length,&info,nullptr,0,plain.data(),h.length,&got,0);
+            // STATUS_AUTH_TAG_MISMATCH (CNG): only this error is eligible for password retry.
+            if(rc==static_cast<NTSTATUS>(0xC000A002u))throw AuthenticationError();
+            ok(rc,"Unable to decrypt notebook");require(got==h.length,"Invalid decrypted length");
         }else{
             auto hash=digest(file.data(),Header+h.length);require(std::equal(hash.begin(),hash.begin()+Tag,file.begin()+Header+h.length),"File checksum failed");
             std::copy_n(file.begin()+Header,h.length,plain.begin());
         }
         auto b=deserialize(plain);clearSecret(plain);return b;
     }catch(...){clearSecret(plain);throw;}
+}
+inline constexpr int PasswordAttempts=3;
+struct UnlockedBook {Book book;CryptoKey key;};
+// The callback returns a password for each attempt, or nullopt to cancel.
+template<class PromptPassword>
+std::optional<UnlockedBook> unlockEncrypted(const Bytes& file,const HeaderInfo& h,PromptPassword getPassword,int& failed){
+    failed=0;
+    for(int i=0;i<PasswordAttempts;++i){
+        auto pw=getPassword(i);if(!pw)return std::nullopt;
+        if(pw->empty()){++failed;continue;}
+        CryptoKey k;try{k=derive(*pw,h.salt,h.iterations);}catch(...){clearSecret(*pw);throw;}clearSecret(*pw);
+        try{auto book=unpack(file,k);return UnlockedBook{std::move(book),std::move(k)};}
+        catch(const AuthenticationError&){++failed;}
+    }
+    return std::nullopt;
 }
 struct Handle {HANDLE h=INVALID_HANDLE_VALUE;Handle()=default;explicit Handle(HANDLE x):h(x){}~Handle(){close();}Handle(const Handle&)=delete;Handle& operator=(const Handle&)=delete;
     Handle(Handle&& o)noexcept:h(std::exchange(o.h,INVALID_HANDLE_VALUE)){}

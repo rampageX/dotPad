@@ -45,11 +45,11 @@ void darkWindow(HWND w){BOOL flag=TRUE;DwmSetWindowAttribute(w,20,&flag,sizeof(f
 void paintText(HDC dc,std::wstring_view s,RECT r,COLORREF color,HFONT font,UINT format=DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS){
     auto old=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,color);DrawTextW(dc,s.data(),int(s.size()),&r,format|DT_NOPREFIX);SelectObject(dc,old);
 }
-HFONT font(UINT dpi,int points,const wchar_t* face=L"Segoe UI",int weight=FW_NORMAL){return CreateFontW(-MulDiv(points,int(dpi),72),0,0,0,weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,face);}
+HFONT font(UINT dpi,int points,const wchar_t* face=L"Segoe UI",int weight=FW_NORMAL,DWORD quality=CLEARTYPE_QUALITY){return CreateFontW(-MulDiv(points,int(dpi),72),0,0,0,weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,quality,DEFAULT_PITCH,face);}
 void fill(HDC dc,RECT r,COLORREF c){HBRUSH b=CreateSolidBrush(c);FillRect(dc,&r,b);DeleteObject(b);}
 void line(HDC dc,int x,int y,int w,int h,COLORREF c=BORDER){fill(dc,{x,y,x+w,y+h},c);}
 enum Cmd:UINT {FILE_MENU=100,EDIT_MENU,PAGE_MENU,SETTINGS_MENU,HELP_MENU,NEW_BOOK,OPEN_BOOK,SAVE_BOOK,SAVE_AS,IMPORT_MEM,EXPORT_TEXT,EXPORT_RTF,ENCRYPT_BOOK,LOCK_BOOK,UNLOCK_BOOK,EXIT_APP,
-    NEW_NODE,NEW_CHILD,RENAME_NODE,DELETE_NODE,MOVE_UP,MOVE_DOWN,INDENT_NODE,OUTDENT_NODE,EXPAND_ALL,COLLAPSE_ALL,BOLD_TEXT,ITALIC_TEXT,UNDERLINE_TEXT,CODE_TEXT,UNDO_TEXT,REDO_TEXT,CUT_TEXT,COPY_TEXT,PASTE_TEXT,SEARCH_TEXT,NEXT_SEARCH,FONT_SETTINGS,LANGUAGE,ABOUT_APP};
+    NEW_NODE,NEW_CHILD,RENAME_NODE,DELETE_NODE,MOVE_UP,MOVE_DOWN,INDENT_NODE,OUTDENT_NODE,EXPAND_ALL,COLLAPSE_ALL,BOLD_TEXT,ITALIC_TEXT,UNDERLINE_TEXT,CODE_TEXT,UNDO_TEXT,REDO_TEXT,CUT_TEXT,COPY_TEXT,PASTE_TEXT,SEARCH_TEXT,NEXT_SEARCH,FONT_SETTINGS,LANGUAGE,ABOUT_APP,GRAYSCALE_AA};
 constexpr UINT ID_TREE=300, ID_EDITOR=301, ID_SEARCH=302;
 struct Prompt {std::wstring title,label,value;bool password=false,accepted=false;HWND edit=nullptr,win=nullptr;HFONT f=nullptr;};
 LRESULT CALLBACK promptProc(HWND w,UINT m,WPARAM a,LPARAM l){
@@ -278,7 +278,7 @@ COLORREF mixColor(COLORREF from,COLORREF to,ULONGLONG elapsed,ULONGLONG duration
 }
 struct Button {HWND hwnd=nullptr;UINT id;const wchar_t* en;const wchar_t* zh;int width;int row;};
 struct UI {
-    HWND w=nullptr,tree=nullptr,editor=nullptr,search=nullptr,unlock=nullptr,nextSearch=nullptr;UINT dpi=96;HFONT uiFont=nullptr,titleFont=nullptr,smallFont=nullptr,toolbarFont=nullptr,menuFont=nullptr,treeFont=nullptr;
+    HWND w=nullptr,tree=nullptr,editor=nullptr,search=nullptr,unlock=nullptr,nextSearch=nullptr;UINT dpi=96;HFONT uiFont=nullptr,titleFont=nullptr,smallFont=nullptr,toolbarFont=nullptr,menuFont=nullptr,treeFont=nullptr,editorHostFont=nullptr;bool grayscaleAA=true;
     Book b;CryptoKey key;Handle fileLock;std::array<uint8_t,32> expectedHash{};bool knownVersion=false;std::wstring path,ini;bool locked=false,dirty=false,contentDirty=false,editDirty=false,loading=false,splitDrag=false,treeDrag=false,idleLockDeferred=false;size_t dragFrom=0;
     uint32_t current=0;int split=235;ULONGLONG lastInput=0,savedAt=0;UINT openMenu=0,pendingMenu=0;POINT menuPoint{};static inline UI* menuOwner=nullptr;std::wstring status,bodyFace=L"Segoe UI",codeFace=L"Consolas";int bodyPt=12,codePt=11;FontSpec menuSpec{L"Segoe UI",9},toolbarSpec{L"Segoe UI",9},treeSpec{L"Segoe UI",10};std::wstring searchQuery;LONG searchEnd=-1;size_t searchPage=SIZE_MAX;
     std::vector<HTREEITEM> items;
@@ -309,6 +309,7 @@ struct UI {
         wchar_t mod[32768]{};GetModuleFileNameW(nullptr,mod,32768);ini=(std::filesystem::path(mod).parent_path()/L"dotPad.ini").wstring();
         auto get=[&](LPCWSTR name,LPCWSTR fallback){wchar_t s[512];GetPrivateProfileStringW(L"UI",name,fallback,s,512,ini.c_str());return std::wstring(s);};
         chinese=GetPrivateProfileIntW(L"UI",L"Chinese",PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_CHINESE,ini.c_str())!=0;
+        grayscaleAA=GetPrivateProfileIntW(L"UI",L"GrayscaleAA",1,ini.c_str())!=0;
         split=std::clamp(int(GetPrivateProfileIntW(L"UI",L"Split",235,ini.c_str())),160,600);
         menuSpec={get(L"MenuFont",L"Segoe UI"),std::clamp(int(GetPrivateProfileIntW(L"UI",L"MenuSize",9,ini.c_str())),8,18)};
         toolbarSpec={get(L"ToolbarFont",L"Segoe UI"),std::clamp(int(GetPrivateProfileIntW(L"UI",L"ToolbarSize",9,ini.c_str())),8,18)};
@@ -318,7 +319,7 @@ struct UI {
     void writeConfig(){
         if(GetFileAttributesW(ini.c_str())==INVALID_FILE_ATTRIBUTES){Handle f(CreateFileW(ini.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr));if(f){WORD bom=0xfeff;DWORD got;WriteFile(f.h,&bom,sizeof bom,&got,nullptr);}}
         auto put=[&](LPCWSTR n,const std::wstring& v){WritePrivateProfileStringW(L"UI",n,v.c_str(),ini.c_str());};
-        put(L"MenuFont",menuSpec.face);put(L"MenuSize",std::to_wstring(menuSpec.pt));put(L"ToolbarFont",toolbarSpec.face);put(L"ToolbarSize",std::to_wstring(toolbarSpec.pt));put(L"TreeFont",treeSpec.face);put(L"TreeSize",std::to_wstring(treeSpec.pt));put(L"LastNotebook",path);put(L"Chinese",chinese?L"1":L"0");put(L"Split",std::to_wstring(split));put(L"BodyFont",bodyFace);put(L"CodeFont",codeFace);put(L"BodySize",std::to_wstring(bodyPt));put(L"CodeSize",std::to_wstring(codePt));
+        put(L"GrayscaleAA",grayscaleAA?L"1":L"0");put(L"MenuFont",menuSpec.face);put(L"MenuSize",std::to_wstring(menuSpec.pt));put(L"ToolbarFont",toolbarSpec.face);put(L"ToolbarSize",std::to_wstring(toolbarSpec.pt));put(L"TreeFont",treeSpec.face);put(L"TreeSize",std::to_wstring(treeSpec.pt));put(L"LastNotebook",path);put(L"Chinese",chinese?L"1":L"0");put(L"Split",std::to_wstring(split));put(L"BodyFont",bodyFace);put(L"CodeFont",codeFace);put(L"BodySize",std::to_wstring(bodyPt));put(L"CodeSize",std::to_wstring(codePt));
         RECT r{};GetWindowRect(w,&r);if(!IsZoomed(w)&&!IsIconic(w)){put(L"X",std::to_wstring(r.left));put(L"Y",std::to_wstring(r.top));put(L"Width",std::to_wstring(r.right-r.left));put(L"Height",std::to_wstring(r.bottom-r.top));}put(L"Maximized",IsZoomed(w)?L"1":L"0");
     }
     void fonts(){
@@ -334,6 +335,9 @@ struct UI {
         search=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,0,0,0,0,w,(HMENU)(INT_PTR)ID_SEARCH,instance,nullptr);SetWindowSubclass(search,searchSubclass,1,0);SendMessageW(search,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(px(8),px(8)));SendMessageW(search,EM_SETLIMITTEXT,1024,0);
         editor=CreateWindowExW(0,MSFTEDIT_CLASS,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|ES_MULTILINE|ES_AUTOVSCROLL|ES_NOHIDESEL|ES_WANTRETURN,0,0,0,0,w,(HMENU)(INT_PTR)ID_EDITOR,instance,nullptr);
         require(tree&&search&&editor,"Cannot create native controls");
+        // Request grayscale rasterization before any rich text is loaded. WM_SETFONT
+        // on an existing RichEdit document can normalize styles and undo history.
+        if(grayscaleAA){editorHostFont=font(dpi,bodyPt,bodyFace.c_str(),FW_NORMAL,ANTIALIASED_QUALITY);if(editorHostFont)SendMessageW(editor,WM_SETFONT,(WPARAM)editorHostFont,FALSE);}
         SendMessageW(editor,EM_SETBKGNDCOLOR,0,EDIT);SendMessageW(editor,EM_EXLIMITTEXT,0,LONG(MaxFile/4));SendMessageW(editor,EM_SETEVENTMASK,0,ENM_CHANGE|ENM_SELCHANGE|ENM_LINK);
         SendMessageW(editor,EM_AUTOURLDETECT,AURL_ENABLEURL,0);SetWindowTheme(editor,L"DarkMode_Explorer",nullptr);SetWindowSubclass(editor,editorSubclass,1,0);
         for(auto& btt:buttons){btt.hwnd=CreateWindowExW(0,L"BUTTON",L"",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW|WS_TABSTOP,0,0,0,0,w,(HMENU)(INT_PTR)btt.id,instance,nullptr);SetWindowSubclass(btt.hwnd,ownerButtonSubclass,1,0);}
@@ -413,17 +417,30 @@ struct UI {
         int choice=MessageBoxW(w,tr(L"Save changes to this notebook?",L"是否保存当前笔记的修改？"),L"dotPad",MB_YESNOCANCEL|MB_ICONQUESTION);
         if(choice==IDCANCEL)return false;if(choice==IDYES)return save();return true;
     }
-    std::optional<CryptoKey> passwordKey(const HeaderInfo& h){
-        if(!h.encrypted)return CryptoKey{};
-        auto pw=prompt(tr(L"Encrypted notebook",L"加密笔记"),tr(L"Enter password",L"请输入密码"),{},true);if(!pw)return std::nullopt;
-        try{auto k=derive(*pw,h.salt,h.iterations);clearSecret(*pw);return std::optional<CryptoKey>(std::move(k));}catch(...){clearSecret(*pw);throw;}
-    }
     bool openPath(const std::wstring& p){
         bool same=!path.empty()&&CompareStringOrdinal(p.c_str(),-1,path.c_str(),-1,TRUE)==CSTR_EQUAL;
         if(same&&!locked)return true;
-        Handle h;if(!same)h=lockFile(p);auto data=readFile(p);auto header=parseHeader(data);auto k=passwordKey(header);if(!k){clearSecret(data);return false;}
-        Book book;std::array<uint8_t,32> sum{};try{book=unpack(data,*k);sum=digest(data.data(),data.size());}catch(...){clearSecret(data);throw;}clearSecret(data);
-        if(same)h=std::move(fileLock);adopt(std::move(book),p,std::move(*k),std::move(h),false);expectedHash=sum;knownVersion=true;return true;
+        Handle h;if(!same)h=lockFile(p);auto data=readFile(p);
+        Book book;CryptoKey k;std::array<uint8_t,32> sum{};
+        try{
+            auto header=parseHeader(data);
+            if(header.encrypted){
+                int failed=0;
+                auto result=unlockEncrypted(data,header,[&](int attempt){
+                    std::wstring label=attempt==0?tr(L"Enter password (3 attempts)",L"请输入密码（最多 3 次）"):
+                        tr(L"Unable to unlock. Attempts remaining: ",L"未能解锁，请重试。剩余次数：")+std::to_wstring(PasswordAttempts-attempt);
+                    return prompt(tr(L"Encrypted notebook",L"加密笔记"),std::move(label),{},true);
+                },failed);
+                if(!result){clearSecret(data);if(failed==PasswordAttempts)MessageBoxW(w,
+                    tr(L"Unable to unlock after 3 attempts. Please check your password and try opening again. The file was not changed.",
+                       L"三次尝试均未能解锁。请检查密码后重新打开笔记。文件未被修改。"),
+                    L"dotPad",MB_OK|MB_ICONINFORMATION);return false;}
+                book=std::move(result->book);k=std::move(result->key);
+            }else book=unpack(data,k);
+            sum=digest(data.data(),data.size());
+        }catch(...){clearSecret(data);throw;}
+        clearSecret(data);
+        if(same)h=std::move(fileLock);adopt(std::move(book),p,std::move(k),std::move(h),false);expectedHash=sum;knownVersion=true;return true;
     }
     void importPath(const std::wstring& p){
         auto data=readFile(p);
@@ -560,7 +577,7 @@ struct UI {
         case FILE_MENU: append(NEW_BOOK,L"New notebook",L"新建笔记");append(OPEN_BOOK,L"Open…\tCtrl+O",L"打开…\tCtrl+O");if(!locked){append(SAVE_BOOK,L"Save\tCtrl+S",L"保存\tCtrl+S");append(SAVE_AS,L"Save as…",L"另存为…");sep();append(IMPORT_MEM,L"Import MemPad…",L"导入 MemPad…");append(EXPORT_TEXT,L"Export page as TXT…",L"导出当前页 TXT…");append(EXPORT_RTF,L"Export page as RTF…",L"导出当前页 RTF…");sep();append(ENCRYPT_BOOK,L"Encrypt / change password…",L"加密 / 更换密码…");append(LOCK_BOOK,L"Lock",L"锁定");}else append(UNLOCK_BOOK,L"Unlock",L"解锁");sep();append(EXIT_APP,L"Exit",L"退出");break;
         case EDIT_MENU:append(UNDO_TEXT,L"Undo",L"撤销");append(REDO_TEXT,L"Redo",L"重做");sep();append(CUT_TEXT,L"Cut",L"剪切");append(COPY_TEXT,L"Copy",L"复制");append(PASTE_TEXT,L"Paste plain text",L"粘贴纯文本");sep();append(BOLD_TEXT,L"Bold\tCtrl+B",L"加粗\tCtrl+B");append(ITALIC_TEXT,L"Italic\tCtrl+I",L"斜体\tCtrl+I");append(UNDERLINE_TEXT,L"Underline\tCtrl+U",L"下划线\tCtrl+U");append(CODE_TEXT,L"Code block\tCtrl+K",L"代码块\tCtrl+K");append(SEARCH_TEXT,L"Find notes\tCtrl+F",L"搜索笔记\tCtrl+F");break;
         case PAGE_MENU:append(NEW_NODE,L"New sibling\tCtrl+N",L"新建同级页\tCtrl+N");append(NEW_CHILD,L"New child\tCtrl+Shift+N",L"新建子页\tCtrl+Shift+N");append(RENAME_NODE,L"Rename",L"重命名");append(DELETE_NODE,L"Delete subtree",L"删除子树");sep();append(MOVE_UP,L"Move up",L"上移");append(MOVE_DOWN,L"Move down",L"下移");append(INDENT_NODE,L"Indent",L"降级");append(OUTDENT_NODE,L"Outdent",L"升级");sep();append(EXPAND_ALL,L"Expand all",L"全部展开");append(COLLAPSE_ALL,L"Collapse all",L"全部折叠");break;
-        case SETTINGS_MENU:append(FONT_SETTINGS,L"Font settings…",L"字体设置…");sep();append(LANGUAGE,L"中文 / English",L"English / 中文");break;
+        case SETTINGS_MENU:append(FONT_SETTINGS,L"Font settings…",L"字体设置…");append(GRAYSCALE_AA,grayscaleAA?L"Grayscale AA: On (restart)":L"Grayscale AA: Off (restart)",grayscaleAA?L"灰度抗锯齿：开（重启生效）":L"灰度抗锯齿：关（重启生效）");sep();append(LANGUAGE,L"中文 / English",L"English / 中文");break;
         default:append(ABOUT_APP,L"About dotPad",L"关于 dotPad");break;}
         RECT r{};auto button=GetDlgItem(w,id);GetWindowRect(button,&r);UINT cmd=TrackPopupMenu(m,TPM_RETURNCMD|TPM_NONOTIFY|TPM_LEFTALIGN|TPM_TOPALIGN,r.left,r.bottom,0,w,nullptr);DestroyMenu(m);return cmd;
     }
@@ -589,7 +606,7 @@ struct UI {
         case EXPAND_ALL:case COLLAPSE_ALL:for(auto h:items)TreeView_Expand(tree,h,id==EXPAND_ALL?TVE_EXPAND:TVE_COLLAPSE);break;
         case BOLD_TEXT:case ITALIC_TEXT:case UNDERLINE_TEXT:formatToggle(id);break;case CODE_TEXT:code();break;
         case UNDO_TEXT:SendMessageW(editor,EM_UNDO,0,0);break;case REDO_TEXT:SendMessageW(editor,EM_REDO,0,0);break;case CUT_TEXT:SendMessageW(editor,WM_CUT,0,0);break;case COPY_TEXT:SendMessageW(editor,WM_COPY,0,0);break;case PASTE_TEXT:SendMessageW(editor,WM_PASTE,0,0);break;
-        case SEARCH_TEXT:SetFocus(search);SendMessageW(search,EM_SETSEL,0,-1);break;case NEXT_SEARCH:find();break;case FONT_SETTINGS:fontSettings();break;case LANGUAGE:chinese=!chinese;labels();writeConfig();break;
+        case SEARCH_TEXT:SetFocus(search);SendMessageW(search,EM_SETSEL,0,-1);break;case NEXT_SEARCH:find();break;case FONT_SETTINGS:fontSettings();break;case GRAYSCALE_AA:grayscaleAA=!grayscaleAA;writeConfig();setStatus(tr(L"Grayscale AA setting applies on restart",L"灰度抗锯齿设置将在重启后生效"));break;case LANGUAGE:chinese=!chinese;labels();writeConfig();break;
         }
     }
     LRESULT notify(NMHDR* h){
@@ -703,5 +720,5 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show){
         if(msg.message==WM_KEYDOWN&&GetFocus()==ui->tree){if(msg.wParam==VK_F2){SendMessageW(w,WM_COMMAND,RENAME_NODE,0);continue;}if(msg.wParam==VK_DELETE){SendMessageW(w,WM_COMMAND,DELETE_NODE,0);continue;}}
         TranslateMessage(&msg);DispatchMessageW(&msg);
     }
-    ui->cleanBook();ui.reset();DeleteObject(bgBrush);DeleteObject(panelBrush);DeleteObject(inputBrush);DeleteObject(editBrush);FreeLibrary(rich);return int(msg.wParam);
+    ui->cleanBook();if(ui->editorHostFont)DeleteObject(ui->editorHostFont);ui.reset();DeleteObject(bgBrush);DeleteObject(panelBrush);DeleteObject(inputBrush);DeleteObject(editBrush);FreeLibrary(rich);return int(msg.wParam);
 }
