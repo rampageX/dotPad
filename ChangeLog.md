@@ -1,6 +1,6 @@
 # ChangeLog / 更新记录
 
-## Unreleased / 待发布
+## v1.0.1 — Editor context menu / 编辑区右键菜单
 
 - Editor context menu: copy, paste, delete, bold, italic, underline, color and code block / 编辑区右键菜单：复制、粘贴、删除、粗体、斜体、下划线、颜色和代码块
 - Optional copy on selection, off by default / 可选选择即复制，默认关闭

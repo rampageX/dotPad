@@ -2,7 +2,7 @@
 
 Lightweight portable hierarchical notebook for Windows 10/11 x64, using native Win32 and the system RichEdit control. An independent implementation, not a modification of MemPad or its executable.
 
-**[Download dotPad v1.0.0 (Windows x64)](https://github.com/rampageX/dotPad/releases/latest)** — portable single EXE, no installation or third-party runtime required.
+**[Download dotPad v1.0.1 (Windows x64)](https://github.com/rampageX/dotPad/releases/latest)** — portable single EXE, no installation or third-party runtime required.
 
 ## Features
 
@@ -27,7 +27,7 @@ Install Visual Studio 2022 with Desktop development with C++ and CMake, then run
 - Encryption protects stored content, not a compromised PC, clipboard, screenshots, memory dumps or OS paging. Memory clearing is best effort. Filename and last-open path are not encrypted. External-change checks are not a merge/sync engine.
 - Up to three password attempts per open/unlock; authentication failure leaves the file unchanged. Grayscale antialiasing is a RichEdit host-font request (on by default, toggle in Settings and restart); the control may override it. No password recovery. Keep known-good backups. The encryption and storage implementation has not been independently audited; this is not a dedicated password manager.
 - Standard file/font dialogs and native scrollbars depend on Windows theme. Styling, IME, DPI, startup and editor behavior require interactive Windows acceptance.
-- Global search highlights visible matches; Enter/F3 advances through titles and individual body matches. Highlighting is not saved. No Markdown export, syntax highlighting, rich clipboard paste or multi-generation backup history in v1.0.0.
+- Global search highlights visible matches; Enter/F3 advances through titles and individual body matches. Highlighting is not saved. No Markdown export, syntax highlighting, rich clipboard paste or multi-generation backup history in v1.0.1.
 
 ---
 
@@ -35,7 +35,7 @@ Install Visual Studio 2022 with Desktop development with C++ and CMake, then run
 
 原生 Win32 / C++20 树形笔记软件，面向 Windows 10/11 x64，使用系统 RichEdit。独立开发，不修改或分发 MemPad 原程序。
 
-**[下载 dotPad v1.0.0（Windows x64）](https://github.com/rampageX/dotPad/releases/latest)** — 单 EXE 便携版，无需安装及第三方运行库。
+**[下载 dotPad v1.0.1（Windows x64）](https://github.com/rampageX/dotPad/releases/latest)** — 单 EXE 便携版，无需安装及第三方运行库。
 
 ## 功能
 
@@ -56,4 +56,4 @@ Install Visual Studio 2022 with Desktop development with C++ and CMake, then run
 
 旧加密 .lst 需先用 MemPad 解密另存；dotPad 不写入旧数据。加密另存生成新文件，保留原有文件和备份，需自行妥善处理。加密保护文件内容而非操作系统内存、剪贴板、截图或受控电脑。文件名、最近打开路径未加密。加密及存储实现尚未经过独立审计，不作为专用密码管理器。
 
-v1.0.0 暂不实现 Markdown 导出、语法高亮、富文本粘贴、全局结果列表、多代备份或合并同步。系统文件和字体选择器外观取决于系统。
+v1.0.1 暂不实现 Markdown 导出、语法高亮、富文本粘贴、全局结果列表、多代备份或合并同步。系统文件和字体选择器外观取决于系统。
