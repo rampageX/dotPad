@@ -49,7 +49,7 @@ HFONT font(UINT dpi,int points,const wchar_t* face=L"Segoe UI",int weight=FW_NOR
 void fill(HDC dc,RECT r,COLORREF c){HBRUSH b=CreateSolidBrush(c);FillRect(dc,&r,b);DeleteObject(b);}
 void line(HDC dc,int x,int y,int w,int h,COLORREF c=BORDER){fill(dc,{x,y,x+w,y+h},c);}
 enum Cmd:UINT {FILE_MENU=100,EDIT_MENU,PAGE_MENU,SETTINGS_MENU,HELP_MENU,NEW_BOOK,OPEN_BOOK,SAVE_BOOK,SAVE_AS,IMPORT_MEM,EXPORT_TEXT,EXPORT_RTF,ENCRYPT_BOOK,LOCK_BOOK,UNLOCK_BOOK,EXIT_APP,
-    NEW_NODE,NEW_CHILD,RENAME_NODE,DELETE_NODE,MOVE_UP,MOVE_DOWN,INDENT_NODE,OUTDENT_NODE,EXPAND_ALL,COLLAPSE_ALL,BOLD_TEXT,ITALIC_TEXT,UNDERLINE_TEXT,CODE_TEXT,UNDO_TEXT,REDO_TEXT,CUT_TEXT,COPY_TEXT,PASTE_TEXT,SEARCH_TEXT,NEXT_SEARCH,FONT_SETTINGS,LANGUAGE,ABOUT_APP,GRAYSCALE_AA,TEXT_COLOR,COLOR_DEFAULT,COLOR_RED,COLOR_ORANGE,COLOR_YELLOW,COLOR_GREEN,COLOR_CYAN,COLOR_BLUE,COLOR_PURPLE,COLOR_CUSTOM};
+    NEW_NODE,NEW_CHILD,RENAME_NODE,DELETE_NODE,MOVE_UP,MOVE_DOWN,INDENT_NODE,OUTDENT_NODE,EXPAND_ALL,COLLAPSE_ALL,BOLD_TEXT,ITALIC_TEXT,UNDERLINE_TEXT,CODE_TEXT,UNDO_TEXT,REDO_TEXT,CUT_TEXT,COPY_TEXT,PASTE_TEXT,SEARCH_TEXT,NEXT_SEARCH,FONT_SETTINGS,LANGUAGE,ABOUT_APP,GRAYSCALE_AA,TEXT_COLOR,COLOR_DEFAULT,COLOR_RED,COLOR_ORANGE,COLOR_YELLOW,COLOR_GREEN,COLOR_CYAN,COLOR_BLUE,COLOR_PURPLE,COLOR_CUSTOM,EDITOR_CONTEXT,DELETE_TEXT,AUTO_COPY};
 struct TextColorOption {UINT id;COLORREF rgb;const wchar_t* en;const wchar_t* zh;};
 constexpr TextColorOption textColors[]={
     {COLOR_DEFAULT,FG,L"Default",L"默认色"},
@@ -63,6 +63,7 @@ constexpr TextColorOption textColors[]={
 };
 const TextColorOption* textColorOption(UINT id){for(const auto& c:textColors)if(c.id==id)return &c;return nullptr;}
 bool setTextColor(HWND e,COLORREF color){CHARFORMAT2W c{};c.cbSize=sizeof c;c.dwMask=CFM_COLOR;c.crTextColor=color;return SendMessageW(e,EM_SETCHARFORMAT,SCF_SELECTION,(LPARAM)&c)!=0;}
+constexpr UINT EDITOR_CONTEXT_MSG=WM_APP+10;
 constexpr UINT ID_TREE=300, ID_EDITOR=301, ID_SEARCH=302;
 struct Prompt {std::wstring title,label,value;bool password=false,accepted=false;HWND edit=nullptr,win=nullptr;HFONT f=nullptr;};
 LRESULT CALLBACK promptProc(HWND w,UINT m,WPARAM a,LPARAM l){
@@ -259,7 +260,17 @@ void paintCodeBands(HWND w){
     }
     if(mem)DeleteDC(mem);ReleaseDC(w,dc);
 }
-LRESULT CALLBACK editorSubclass(HWND w,UINT m,WPARAM a,LPARAM l,UINT_PTR,DWORD_PTR){
+CHARRANGE editorSelection(HWND e){CHARRANGE r{};SendMessageW(e,EM_EXGETSEL,0,(LPARAM)&r);return r;}
+bool hasSelection(HWND e){auto r=editorSelection(e);return r.cpMin!=r.cpMax;}
+bool copyUserSelection(HWND e,bool enabled){if(!enabled||!hasSelection(e))return false;SendMessageW(e,WM_COPY,0,0);return true;}
+bool deleteSelection(HWND e){if(!hasSelection(e))return false;SendMessageW(e,EM_REPLACESEL,TRUE,(LPARAM)L"");return true;}
+bool selectionKey(WPARAM key){return key==VK_LEFT||key==VK_RIGHT||key==VK_UP||key==VK_DOWN||key==VK_HOME||key==VK_END||key==VK_PRIOR||key==VK_NEXT;}
+LRESULT CALLBACK editorSubclass(HWND w,UINT m,WPARAM a,LPARAM l,UINT_PTR id,DWORD_PTR data){
+    const bool autoCopy=data&&*reinterpret_cast<const bool*>(data);
+    if(m==WM_NCDESTROY){RemoveWindowSubclass(w,editorSubclass,id);return DefSubclassProc(w,m,a,l);}
+    if(m==WM_RBUTTONDOWN){SetFocus(w);if(!hasSelection(w)){POINTL p{GET_X_LPARAM(l),GET_Y_LPARAM(l)};LONG cp=LONG(SendMessageW(w,EM_CHARFROMPOS,0,(LPARAM)&p));if(cp>=0)SendMessageW(w,EM_SETSEL,cp,cp);}return 0;}
+    if(m==WM_RBUTTONUP){POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ClientToScreen(w,&p);SendMessageW(GetParent(w),EDITOR_CONTEXT_MSG,0,MAKELPARAM(p.x,p.y));return 0;}
+    if(m==WM_CONTEXTMENU){SendMessageW(GetParent(w),EDITOR_CONTEXT_MSG,0,l);return 0;}
     if(m==WM_PAINT&&GetUpdateRect(w,nullptr,FALSE)){
         InvalidateRect(w,nullptr,TRUE);
         bool hidden=HideCaret(w)!=FALSE;auto result=DefSubclassProc(w,m,a,l);
@@ -267,7 +278,11 @@ LRESULT CALLBACK editorSubclass(HWND w,UINT m,WPARAM a,LPARAM l,UINT_PTR,DWORD_P
         if(hidden)ShowCaret(w);return result;
     }
     if(m==WM_PASTE||(m==WM_KEYDOWN&&a=='V'&&(GetKeyState(VK_CONTROL)&0x8000))||(m==WM_KEYDOWN&&a==VK_INSERT&&(GetKeyState(VK_SHIFT)&0x8000))){SendMessageW(w,EM_PASTESPECIAL,CF_UNICODETEXT,0);return 0;}
+    bool keyboard=autoCopy&&m==WM_KEYDOWN&&selectionKey(a)&&(GetKeyState(VK_SHIFT)<0);
+    CHARRANGE before{};if(keyboard)before=editorSelection(w);
     auto result=DefSubclassProc(w,m,a,l);
+    if(autoCopy&&m==WM_LBUTTONUP)copyUserSelection(w,true);
+    if(keyboard){auto after=editorSelection(w);if(after.cpMin!=before.cpMin||after.cpMax!=before.cpMax)copyUserSelection(w,true);}
     if(m==WM_VSCROLL||m==WM_MOUSEWHEEL||m==EM_SCROLL||m==EM_LINESCROLL||m==EM_SCROLLCARET||m==WM_SIZE)InvalidateRect(w,nullptr,FALSE);
     return result;
 }
@@ -287,7 +302,7 @@ COLORREF mixColor(COLORREF from,COLORREF to,ULONGLONG elapsed,ULONGLONG duration
 }
 struct Button {HWND hwnd=nullptr;UINT id;const wchar_t* en;const wchar_t* zh;int width;int row;};
 struct UI {
-    HWND w=nullptr,tree=nullptr,editor=nullptr,search=nullptr,unlock=nullptr,nextSearch=nullptr;UINT dpi=96;HFONT uiFont=nullptr,titleFont=nullptr,smallFont=nullptr,toolbarFont=nullptr,menuFont=nullptr,treeFont=nullptr,editorHostFont=nullptr;bool grayscaleAA=true;
+    HWND w=nullptr,tree=nullptr,editor=nullptr,search=nullptr,unlock=nullptr,nextSearch=nullptr;UINT dpi=96;HFONT uiFont=nullptr,titleFont=nullptr,smallFont=nullptr,toolbarFont=nullptr,menuFont=nullptr,treeFont=nullptr,editorHostFont=nullptr;bool grayscaleAA=true,autoCopy=false,contextMenuOpen=false;
     Book b;CryptoKey key;Handle fileLock;std::array<uint8_t,32> expectedHash{};bool knownVersion=false;std::wstring path,ini;bool locked=false,dirty=false,contentDirty=false,editDirty=false,loading=false,splitDrag=false,treeDrag=false,idleLockDeferred=false;size_t dragFrom=0;
     uint32_t current=0;int split=235;ULONGLONG lastInput=0,savedAt=0;UINT openMenu=0,pendingMenu=0;POINT menuPoint{};static inline UI* menuOwner=nullptr;std::wstring status,bodyFace=L"Segoe UI",codeFace=L"Consolas";int bodyPt=12,codePt=11;FontSpec menuSpec{L"Segoe UI",9},toolbarSpec{L"Segoe UI",9},treeSpec{L"Segoe UI",10};std::wstring searchQuery;LONG searchEnd=-1;size_t searchPage=SIZE_MAX;
     std::vector<HTREEITEM> items;
@@ -319,6 +334,7 @@ struct UI {
         auto get=[&](LPCWSTR name,LPCWSTR fallback){wchar_t s[512];GetPrivateProfileStringW(L"UI",name,fallback,s,512,ini.c_str());return std::wstring(s);};
         chinese=GetPrivateProfileIntW(L"UI",L"Chinese",PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_CHINESE,ini.c_str())!=0;
         grayscaleAA=GetPrivateProfileIntW(L"UI",L"GrayscaleAA",1,ini.c_str())!=0;
+        autoCopy=GetPrivateProfileIntW(L"UI",L"AutoCopy",0,ini.c_str())!=0;
         split=std::clamp(int(GetPrivateProfileIntW(L"UI",L"Split",235,ini.c_str())),160,600);
         menuSpec={get(L"MenuFont",L"Segoe UI"),std::clamp(int(GetPrivateProfileIntW(L"UI",L"MenuSize",9,ini.c_str())),8,18)};
         toolbarSpec={get(L"ToolbarFont",L"Segoe UI"),std::clamp(int(GetPrivateProfileIntW(L"UI",L"ToolbarSize",9,ini.c_str())),8,18)};
@@ -328,7 +344,7 @@ struct UI {
     void writeConfig(){
         if(GetFileAttributesW(ini.c_str())==INVALID_FILE_ATTRIBUTES){Handle f(CreateFileW(ini.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr));if(f){WORD bom=0xfeff;DWORD got;WriteFile(f.h,&bom,sizeof bom,&got,nullptr);}}
         auto put=[&](LPCWSTR n,const std::wstring& v){WritePrivateProfileStringW(L"UI",n,v.c_str(),ini.c_str());};
-        put(L"GrayscaleAA",grayscaleAA?L"1":L"0");put(L"MenuFont",menuSpec.face);put(L"MenuSize",std::to_wstring(menuSpec.pt));put(L"ToolbarFont",toolbarSpec.face);put(L"ToolbarSize",std::to_wstring(toolbarSpec.pt));put(L"TreeFont",treeSpec.face);put(L"TreeSize",std::to_wstring(treeSpec.pt));put(L"LastNotebook",path);put(L"Chinese",chinese?L"1":L"0");put(L"Split",std::to_wstring(split));put(L"BodyFont",bodyFace);put(L"CodeFont",codeFace);put(L"BodySize",std::to_wstring(bodyPt));put(L"CodeSize",std::to_wstring(codePt));
+        put(L"AutoCopy",autoCopy?L"1":L"0");put(L"GrayscaleAA",grayscaleAA?L"1":L"0");put(L"MenuFont",menuSpec.face);put(L"MenuSize",std::to_wstring(menuSpec.pt));put(L"ToolbarFont",toolbarSpec.face);put(L"ToolbarSize",std::to_wstring(toolbarSpec.pt));put(L"TreeFont",treeSpec.face);put(L"TreeSize",std::to_wstring(treeSpec.pt));put(L"LastNotebook",path);put(L"Chinese",chinese?L"1":L"0");put(L"Split",std::to_wstring(split));put(L"BodyFont",bodyFace);put(L"CodeFont",codeFace);put(L"BodySize",std::to_wstring(bodyPt));put(L"CodeSize",std::to_wstring(codePt));
         RECT r{};GetWindowRect(w,&r);if(!IsZoomed(w)&&!IsIconic(w)){put(L"X",std::to_wstring(r.left));put(L"Y",std::to_wstring(r.top));put(L"Width",std::to_wstring(r.right-r.left));put(L"Height",std::to_wstring(r.bottom-r.top));}put(L"Maximized",IsZoomed(w)?L"1":L"0");
     }
     void fonts(){
@@ -348,7 +364,7 @@ struct UI {
         // on an existing RichEdit document can normalize styles and undo history.
         if(grayscaleAA){editorHostFont=font(dpi,bodyPt,bodyFace.c_str(),FW_NORMAL,ANTIALIASED_QUALITY);if(editorHostFont)SendMessageW(editor,WM_SETFONT,(WPARAM)editorHostFont,FALSE);}
         SendMessageW(editor,EM_SETBKGNDCOLOR,0,EDIT);SendMessageW(editor,EM_EXLIMITTEXT,0,LONG(MaxFile/4));SendMessageW(editor,EM_SETEVENTMASK,0,ENM_CHANGE|ENM_SELCHANGE|ENM_LINK);
-        SendMessageW(editor,EM_AUTOURLDETECT,AURL_ENABLEURL,0);SetWindowTheme(editor,L"DarkMode_Explorer",nullptr);SetWindowSubclass(editor,editorSubclass,1,0);
+        SendMessageW(editor,EM_AUTOURLDETECT,AURL_ENABLEURL,0);SetWindowTheme(editor,L"DarkMode_Explorer",nullptr);SetWindowSubclass(editor,editorSubclass,1,reinterpret_cast<DWORD_PTR>(&autoCopy));
         for(auto& btt:buttons){btt.hwnd=CreateWindowExW(0,L"BUTTON",L"",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW|WS_TABSTOP,0,0,0,0,w,(HMENU)(INT_PTR)btt.id,instance,nullptr);SetWindowSubclass(btt.hwnd,ownerButtonSubclass,1,0);}
         unlock=CreateWindowExW(0,L"BUTTON",L"",WS_CHILD|BS_OWNERDRAW|WS_TABSTOP,0,0,0,0,w,(HMENU)UNLOCK_BOOK,instance,nullptr);
         nextSearch=CreateWindowExW(0,L"BUTTON",L"",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW|WS_TABSTOP,0,0,0,0,w,(HMENU)(INT_PTR)NEXT_SEARCH,instance,nullptr);SetWindowSubclass(unlock,ownerButtonSubclass,1,0);SetWindowSubclass(nextSearch,ownerButtonSubclass,1,0);fonts();labels();newBook();SetTimer(w,1,1000,nullptr);lastInput=GetTickCount64();
@@ -567,7 +583,7 @@ struct UI {
         searchPage=SIZE_MAX;searchEnd=-1;clearSecret(q);setStatus(tr(L"No match",L"没有匹配项"));
     }
     void timer(){
-        if(locked||!IsWindowEnabled(w)||GetCapture()!=nullptr)return;auto now=GetTickCount64();
+        if(locked||contextMenuOpen||openMenu||!IsWindowEnabled(w)||GetCapture()!=nullptr)return;auto now=GetTickCount64();
         // Idle locking never writes or discards changes without the user's consent.
         if(key.active&&now-lastInput>=300000)lock(true);
     }
@@ -596,19 +612,40 @@ struct UI {
     void setOpenMenu(UINT id){
         auto previous=openMenu;openMenu=id;for(UINT which:{previous,id})if(which){auto button=GetDlgItem(w,which);InvalidateRect(button,nullptr,FALSE);UpdateWindow(button);}
     }
-    UINT trackMenu(UINT id){
+    UINT trackMenu(UINT id,const POINT* anchor=nullptr){
         HMENU m=CreatePopupMenu();MENUINFO mi{};mi.cbSize=sizeof mi;mi.fMask=MIM_BACKGROUND;mi.hbrBack=panelBrush;SetMenuInfo(m,&mi);
         std::vector<std::unique_ptr<std::wstring>> labels;
-        auto item=[&](UINT cmd,const wchar_t* text,bool separator=false){labels.push_back(std::make_unique<std::wstring>(text));AppendMenuW(m,MF_OWNERDRAW|(separator?MF_DISABLED:MF_ENABLED),cmd,(LPCWSTR)labels.back().get());};
+        auto addTo=[&](HMENU target,UINT_PTR cmd,const wchar_t* text,UINT flags=MF_ENABLED){labels.push_back(std::make_unique<std::wstring>(text));AppendMenuW(target,MF_OWNERDRAW|flags,cmd,(LPCWSTR)labels.back().get());};
+        auto item=[&](UINT cmd,const wchar_t* text,bool separator=false){addTo(m,cmd,text,separator?MF_DISABLED:MF_ENABLED);};
         auto append=[&](UINT cmd,const wchar_t* en,const wchar_t* zh){item(cmd,tr(en,zh));};auto sep=[&](){item(0,L"",true);};
+        auto palette=[&](HMENU target){for(const auto& c:textColors)addTo(target,c.id,tr(c.en,c.zh));addTo(target,0,L"",MF_DISABLED);addTo(target,COLOR_CUSTOM,tr(L"Custom color…",L"自定义颜色…"));};
+        auto toggleCopy=[&](){append(AUTO_COPY,autoCopy?L"Copy on selection: On":L"Copy on selection: Off",autoCopy?L"选择即复制：开":L"选择即复制：关");};
         switch(id){
         case FILE_MENU: append(NEW_BOOK,L"New notebook",L"新建笔记");append(OPEN_BOOK,L"Open…\tCtrl+O",L"打开…\tCtrl+O");if(!locked){append(SAVE_BOOK,L"Save\tCtrl+S",L"保存\tCtrl+S");append(SAVE_AS,L"Save as…",L"另存为…");sep();append(IMPORT_MEM,L"Import MemPad…",L"导入 MemPad…");append(EXPORT_TEXT,L"Export page as TXT…",L"导出当前页 TXT…");append(EXPORT_RTF,L"Export page as RTF…",L"导出当前页 RTF…");sep();append(ENCRYPT_BOOK,L"Encrypt / change password…",L"加密 / 更换密码…");append(LOCK_BOOK,L"Lock",L"锁定");}else append(UNLOCK_BOOK,L"Unlock",L"解锁");sep();append(EXIT_APP,L"Exit",L"退出");break;
-        case TEXT_COLOR:for(const auto& c:textColors)append(c.id,c.en,c.zh);sep();append(COLOR_CUSTOM,L"Custom color…",L"自定义颜色…");break;
+        case TEXT_COLOR:palette(m);break;
+        case EDITOR_CONTEXT:{
+            const bool selected=hasSelection(editor);
+            addTo(m,COPY_TEXT,tr(L"Copy\tCtrl+C",L"复制\tCtrl+C"),selected?MF_ENABLED:MF_GRAYED);
+            addTo(m,PASTE_TEXT,tr(L"Paste\tCtrl+V",L"粘贴\tCtrl+V"),IsClipboardFormatAvailable(CF_UNICODETEXT)?MF_ENABLED:MF_GRAYED);
+            addTo(m,DELETE_TEXT,tr(L"Delete\tDel",L"删除\tDel"),selected?MF_ENABLED:MF_GRAYED);
+            toggleCopy();sep();
+            append(BOLD_TEXT,L"Bold\tCtrl+B",L"加粗\tCtrl+B");append(ITALIC_TEXT,L"Italic\tCtrl+I",L"斜体\tCtrl+I");append(UNDERLINE_TEXT,L"Underline\tCtrl+U",L"下划线\tCtrl+U");
+            HMENU colors=CreatePopupMenu();SetMenuInfo(colors,&mi);palette(colors);addTo(m,reinterpret_cast<UINT_PTR>(colors),tr(L"Text color",L"文字颜色"),MF_POPUP);
+            append(CODE_TEXT,L"Code block\tCtrl+K",L"代码块\tCtrl+K");break;}
         case EDIT_MENU:append(UNDO_TEXT,L"Undo",L"撤销");append(REDO_TEXT,L"Redo",L"重做");sep();append(CUT_TEXT,L"Cut",L"剪切");append(COPY_TEXT,L"Copy",L"复制");append(PASTE_TEXT,L"Paste plain text",L"粘贴纯文本");sep();append(BOLD_TEXT,L"Bold\tCtrl+B",L"加粗\tCtrl+B");append(ITALIC_TEXT,L"Italic\tCtrl+I",L"斜体\tCtrl+I");append(UNDERLINE_TEXT,L"Underline\tCtrl+U",L"下划线\tCtrl+U");append(TEXT_COLOR,L"Text color…",L"文字颜色…");append(CODE_TEXT,L"Code block\tCtrl+K",L"代码块\tCtrl+K");append(SEARCH_TEXT,L"Find notes\tCtrl+F",L"搜索笔记\tCtrl+F");break;
         case PAGE_MENU:append(NEW_NODE,L"New sibling\tCtrl+N",L"新建同级页\tCtrl+N");append(NEW_CHILD,L"New child\tCtrl+Shift+N",L"新建子页\tCtrl+Shift+N");append(RENAME_NODE,L"Rename",L"重命名");append(DELETE_NODE,L"Delete subtree",L"删除子树");sep();append(MOVE_UP,L"Move up",L"上移");append(MOVE_DOWN,L"Move down",L"下移");append(INDENT_NODE,L"Indent",L"降级");append(OUTDENT_NODE,L"Outdent",L"升级");sep();append(EXPAND_ALL,L"Expand all",L"全部展开");append(COLLAPSE_ALL,L"Collapse all",L"全部折叠");break;
-        case SETTINGS_MENU:append(FONT_SETTINGS,L"Font settings…",L"字体设置…");append(GRAYSCALE_AA,grayscaleAA?L"Grayscale AA: On (restart)":L"Grayscale AA: Off (restart)",grayscaleAA?L"灰度抗锯齿：开（重启生效）":L"灰度抗锯齿：关（重启生效）");sep();append(LANGUAGE,L"中文 / English",L"English / 中文");break;
+        case SETTINGS_MENU:append(FONT_SETTINGS,L"Font settings…",L"字体设置…");toggleCopy();append(GRAYSCALE_AA,grayscaleAA?L"Grayscale AA: On (restart)":L"Grayscale AA: Off (restart)",grayscaleAA?L"灰度抗锯齿：开（重启生效）":L"灰度抗锯齿：关（重启生效）");sep();append(LANGUAGE,L"中文 / English",L"English / 中文");break;
         default:append(ABOUT_APP,L"About dotPad",L"关于 dotPad");break;}
-        RECT r{};auto button=GetDlgItem(w,id);GetWindowRect(button,&r);UINT cmd=TrackPopupMenu(m,TPM_RETURNCMD|TPM_NONOTIFY|TPM_LEFTALIGN|TPM_TOPALIGN,r.left,r.bottom,0,w,nullptr);DestroyMenu(m);return cmd;
+        RECT r{};if(anchor){r.left=anchor->x;r.bottom=anchor->y;}else{auto button=GetDlgItem(w,id);GetWindowRect(button,&r);}UINT cmd=TrackPopupMenu(m,TPM_RETURNCMD|TPM_NONOTIFY|TPM_LEFTALIGN|TPM_TOPALIGN|TPM_RIGHTBUTTON,r.left,r.bottom,0,w,nullptr);DestroyMenu(m);return cmd;
+    }
+    void editorContext(LPARAM position){
+        if(locked||loading||openMenu||contextMenuOpen)return;
+        auto selection=editorSelection(editor);POINT point{GET_X_LPARAM(position),GET_Y_LPARAM(position)};
+        if(position==LPARAM(-1)){POINTL p{};SendMessageW(editor,EM_POSFROMCHAR,(WPARAM)&p,selection.cpMin);point={p.x,p.y+px(18)};ClientToScreen(editor,&point);}
+        contextMenuOpen=true;UINT choice=0;
+        try{choice=trackMenu(EDITOR_CONTEXT,&point);}catch(...){contextMenuOpen=false;throw;}
+        contextMenuOpen=false;SetFocus(editor);SendMessageW(editor,EM_EXSETSEL,0,(LPARAM)&selection);
+        if(choice){if(textColorOption(choice)||choice==COLOR_CUSTOM)applyTextColor(choice);else command(choice);}
     }
     void popup(UINT id){
         if(openMenu)return;UINT commandId=0;
@@ -634,7 +671,7 @@ struct UI {
         case MOVE_UP:case MOVE_DOWN:case INDENT_NODE:case OUTDENT_NODE:move(id);break;
         case EXPAND_ALL:case COLLAPSE_ALL:for(auto h:items)TreeView_Expand(tree,h,id==EXPAND_ALL?TVE_EXPAND:TVE_COLLAPSE);break;
         case BOLD_TEXT:case ITALIC_TEXT:case UNDERLINE_TEXT:formatToggle(id);break;case TEXT_COLOR:colorMenu();break;case CODE_TEXT:code();break;
-        case UNDO_TEXT:SendMessageW(editor,EM_UNDO,0,0);break;case REDO_TEXT:SendMessageW(editor,EM_REDO,0,0);break;case CUT_TEXT:SendMessageW(editor,WM_CUT,0,0);break;case COPY_TEXT:SendMessageW(editor,WM_COPY,0,0);break;case PASTE_TEXT:SendMessageW(editor,WM_PASTE,0,0);break;
+        case UNDO_TEXT:SendMessageW(editor,EM_UNDO,0,0);break;case REDO_TEXT:SendMessageW(editor,EM_REDO,0,0);break;case CUT_TEXT:SendMessageW(editor,WM_CUT,0,0);break;case COPY_TEXT:SendMessageW(editor,WM_COPY,0,0);break;case PASTE_TEXT:SendMessageW(editor,WM_PASTE,0,0);break;case DELETE_TEXT:deleteSelection(editor);break;case AUTO_COPY:autoCopy=!autoCopy;writeConfig();setStatus(autoCopy?tr(L"Copy on selection enabled",L"选择即复制已开启"):tr(L"Copy on selection disabled",L"选择即复制已关闭"));break;
         case SEARCH_TEXT:SetFocus(search);SendMessageW(search,EM_SETSEL,0,-1);break;case NEXT_SEARCH:find();break;case FONT_SETTINGS:fontSettings();break;case GRAYSCALE_AA:grayscaleAA=!grayscaleAA;writeConfig();setStatus(tr(L"Grayscale AA setting applies on restart",L"灰度抗锯齿设置将在重启后生效"));break;case LANGUAGE:chinese=!chinese;labels();writeConfig();break;
         }
     }
@@ -658,7 +695,7 @@ struct UI {
         fill(d->hDC,r,(d->itemState&ODS_SELECTED)?SELECTED:PANEL);if(t->empty()){line(d->hDC,r.left+px(8),(r.top+r.bottom)/2,r.right-r.left-px(16),1);return;}
         auto tab=t->find(L'\t');auto main=t->substr(0,tab);RECT text=r;text.left+=px(12);text.right-=px(12);
         if(const auto* c=textColorOption(d->itemID)){RECT swatch{text.left,r.top+(r.bottom-r.top-px(12))/2,text.left+px(12),r.top+(r.bottom-r.top-px(12))/2+px(12)};fill(d->hDC,swatch,c->rgb);text.left+=px(22);}
-        paintText(d->hDC,main,text,FG,menuFont);if(tab!=std::wstring::npos)paintText(d->hDC,t->substr(tab+1),text,MUTED,smallFont,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
+        paintText(d->hDC,main,text,(d->itemState&(ODS_DISABLED|ODS_GRAYED))?MUTED:FG,menuFont);if(tab!=std::wstring::npos)paintText(d->hDC,t->substr(tab+1),text,MUTED,smallFont,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
     }
     void drawButton(DRAWITEMSTRUCT* d){
         RECT r=d->rcItem;UINT id=d->CtlID;bool down=d->itemState&ODS_SELECTED,disabled=d->itemState&ODS_DISABLED;
@@ -714,6 +751,7 @@ LRESULT CALLBACK wndProc(HWND w,UINT m,WPARAM a,LPARAM l){
         case WM_DRAWITEM:if(((DRAWITEMSTRUCT*)l)->CtlType==ODT_MENU)ui->drawMenu((DRAWITEMSTRUCT*)l);else ui->drawButton((DRAWITEMSTRUCT*)l);return TRUE;
         case WM_CTLCOLOREDIT:SetTextColor((HDC)a,FG);SetBkColor((HDC)a,INPUT_BG);return (LRESULT)inputBrush;
         case WM_COMMAND:if(LOWORD(a)==ID_SEARCH&&HIWORD(a)==EN_CHANGE){ui->searchChanged();return 0;}if(LOWORD(a)==ID_EDITOR&&HIWORD(a)==EN_CHANGE&&!ui->loading){ui->editDirty=true;ui->searchPage=SIZE_MAX;ui->mark();return 0;}if(LOWORD(a)!=ID_EDITOR&&LOWORD(a)!=ID_SEARCH)ui->command(LOWORD(a));return 0;
+        case EDITOR_CONTEXT_MSG:ui->editorContext(l);return 0;
         case WM_NOTIFY:return ui->notify((NMHDR*)l);
         case WM_TIMER:if(a==2)ui->animateSave();else if(a==1)ui->timer();return 0;
         case WM_DROPFILES:{HDROP drop=(HDROP)a;UINT n=DragQueryFileW(drop,0,nullptr,0);std::wstring p(size_t(n)+1,L'\0');DragQueryFileW(drop,0,p.data(),n+1);DragFinish(drop);p.resize(n);if(!p.empty()&&ui->allowClose())ui->openAny(p);return 0;}
@@ -745,6 +783,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show){
         if((msg.message>=WM_KEYFIRST&&msg.message<=WM_KEYLAST)||(msg.message>=WM_MOUSEFIRST&&msg.message<=WM_MOUSELAST))ui->lastInput=GetTickCount64();
         if(msg.message==WM_KEYDOWN&&msg.wParam==VK_F3){SendMessageW(w,WM_COMMAND,NEXT_SEARCH,0);continue;}
         if(msg.message==WM_KEYDOWN&&GetKeyState(VK_CONTROL)<0){
+            if(msg.wParam=='A'&&!ui->locked&&GetFocus()==ui->editor){SendMessageW(ui->editor,EM_SETSEL,0,-1);copyUserSelection(ui->editor,ui->autoCopy);continue;}
             UINT cmd=0;switch(msg.wParam){case 'O':cmd=OPEN_BOOK;break;case 'S':cmd=SAVE_BOOK;break;case 'N':cmd=GetKeyState(VK_SHIFT)<0?NEW_CHILD:NEW_NODE;break;case 'B':cmd=BOLD_TEXT;break;case 'I':cmd=ITALIC_TEXT;break;case 'U':cmd=UNDERLINE_TEXT;break;case 'K':cmd=CODE_TEXT;break;case 'F':cmd=SEARCH_TEXT;break;case 'L':cmd=LOCK_BOOK;break;}
             if(cmd){SendMessageW(w,WM_COMMAND,cmd,0);continue;}
         }

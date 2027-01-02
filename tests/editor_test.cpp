@@ -52,5 +52,13 @@ int main(){
     assert(setTextColor(e,CODE_FG));c={};c.cbSize=sizeof c;SendMessageW(e,EM_GETCHARFORMAT,SCF_SELECTION,(LPARAM)&c);assert(c.crTextColor==CODE_FG);
     // Search does not require setting document character formatting.
     FINDTEXTEXW ft{};ft.chrg={0,-1};wchar_t query[]=L"CODE";ft.lpstrText=query;assert(SendMessageW(e,EM_FINDTEXTEXW,FR_DOWN,(LPARAM)&ft)==LONG(at));
-    assert(editorText(e,false)==content);DestroyWindow(e);DeleteObject(gray);FreeLibrary(rich);std::cout<<"Native RichEdit style and search tests passed\n";
+    assert(editorText(e,false)==content);
+    // Context delete only removes a selected range, and is undoable. Disabled
+    // selection-copy never touches the clipboard; an empty selection never copies.
+    SendMessageW(e,EM_SETSEL,0,0);assert(!hasSelection(e)&&!deleteSelection(e)&&!copyUserSelection(e,true));
+    CHARRANGE prefix{0,3};SendMessageW(e,EM_EXSETSEL,0,(LPARAM)&prefix);assert(hasSelection(e)&&!copyUserSelection(e,false));
+    assert(deleteSelection(e));assert(editorText(e,false)==content.substr(3));
+    assert(SendMessageW(e,EM_UNDO,0,0));assert(editorText(e,false)==content);
+    assert(!preview.autoCopy&&selectionKey(VK_LEFT)&&selectionKey(VK_END)&&!selectionKey('A'));
+    DestroyWindow(e);DeleteObject(gray);FreeLibrary(rich);std::cout<<"Native RichEdit style and search tests passed\n";
 }

@@ -1,5 +1,10 @@
 # ChangeLog / 更新记录
 
+## Unreleased / 待发布
+
+- Editor context menu: copy, paste, delete, bold, italic, underline, color and code block / 编辑区右键菜单：复制、粘贴、删除、粗体、斜体、下划线、颜色和代码块
+- Optional copy on selection, off by default / 可选选择即复制，默认关闭
+
 ## v1.0.0 — Initial stable release / 首个正式版
 
 - Portable native Win32 x64 hierarchical notebook with dark UI / 原生 Win32 x64 单文件便携树形笔记，暗色界面

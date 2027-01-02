@@ -12,6 +12,7 @@ Lightweight portable hierarchical notebook for Windows 10/11 x64, using native W
 - Single-file .dpad storage; optional authenticated AES-256-GCM, PBKDF2-HMAC-SHA256 (600,000 iterations), random 128-bit salt and fresh random 96-bit nonce per save. Windows CNG only.
 - Manual save only (Ctrl+S or Save); switching pages keeps edits in memory. Closing, replacing or manually locking a modified notebook asks whether to save. Five-minute idle lock is deferred while content has unsaved changes. Atomic replacement, previous complete .bak, advisory sidecar lock and external-change hash check.
 - Read-only import of plaintext MemPad 3.x (.lst/.help), UTF-8 and selectable ANSI code pages. Preserves order, hierarchy, title, body and background metadata (not applied to dark palette).
+- Editor context menu with copy/paste/delete, text formatting and optional copy on selection (off by default). Clipboard content may be visible to other applications or clipboard history.
 - Current-page UTF-8 TXT / RTF export; warning before unencrypted export of a private page.
 - English/Chinese UI, basic high DPI, portable INI preferences including window position, font and last notebook path.
 
@@ -44,6 +45,7 @@ Install Visual Studio 2022 with Desktop development with C++ and CMake, then run
 - 单文件 AES-256-GCM 可选认证加密；PBKDF2-HMAC-SHA256（600,000 次），随机盐，每次保存使用全新随机 nonce。
 - 仅手动保存（Ctrl+S 或保存按钮）；切换页面保留内存中的修改。退出、切换笔记文件或手动锁定前确认是否保存。五分钟闲置锁定仅在没有未保存内容时执行。原子替换（短暂共享冲突有限重试）、上一个完整版本备份、外部文件变更检查及同程序写入锁。
 - 导入未加密 MemPad 3.x，保留层级、顺序、标题、正文、旧背景色元数据（暗色界面不应用原背景色）；UTF-8 和可选 ANSI 代码页。
+- 编辑区右键菜单：复制、粘贴、删除及文字格式；可选选择即复制（默认关闭，剪贴板内容可能被其他程序或剪贴板历史读取）。
 - 当前页 TXT / RTF 导出。中英双语、基础高 DPI 支持、便携 INI 记忆窗口位置大小及字体；集中设置菜单、工具栏、树型列表、正文和代码字体。
 
 构建：安装 VS 2022 C++ 桌面开发和 CMake 后运行 build.cmd，产物位于 build/Release/dotPad.exe。也可通过 Windows CI 获取测试构建。
