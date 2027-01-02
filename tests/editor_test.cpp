@@ -6,6 +6,9 @@
 #include <cassert>
 #include <iostream>
 int main(){
+    assert(mixColor(RGB(10,20,30),RGB(20,40,60),0,300)==RGB(10,20,30));
+    assert(mixColor(RGB(10,20,30),RGB(20,40,60),150,300)==RGB(15,30,45));
+    assert(mixColor(RGB(10,20,30),RGB(20,40,60),300,300)==RGB(20,40,60));
     auto rich=LoadLibraryW(L"Msftedit.dll");assert(rich);
     HWND e=CreateWindowExW(0,MSFTEDIT_CLASS,L"",WS_POPUP|ES_MULTILINE,0,0,600,400,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);assert(e);
     SetWindowTextW(e,L"abc\r\ncode one\r\ncode two\r\nend");

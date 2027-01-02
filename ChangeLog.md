@@ -1,5 +1,11 @@
 # ChangeLog / 更新记录
 
+## 0.1.0 Preview — menu and save feedback
+
+- Continuous native dropdown switching, no dotted focus outlines / 顶部菜单悬停连续切换、移除虚线焦点边框
+- Dirty-content Save accent, confirmation pulse and status / 未保存内容强调、保存成功动画和状态栏反馈
+- Dropbox real-world save validation passed (user report) / Dropbox 同步目录保存实测通过（用户反馈）
+
 ## 0.1.0 Preview — UI and storage refinement
 
 - Central font settings and existing-page code fonts / 集中字体设置、已有代码段使用当前字体
